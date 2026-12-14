@@ -68,7 +68,7 @@ function makeProfile(catalog, request, descriptors) {
     provider: PROVIDER, displayName: DISPLAY_NAME, transport: 'sse',
     streamIdleTimeoutMs: 300_000,
     maxRequestImageBytes: 20 * 1024 * 1024, maxRequestImages: 50, imageOffloadCountQuantum: 10,
-    requestImagePixelBudget: 2048 ** 2, requestImageMaxBytes: 1024 ** 2,
+    requestImagePixelBudget: 2048 ** 2, requestImageBudgetCount: 20, maxImageBytes: 1024 ** 2,
     modelErrors: new Map(), configuredMaxTokens: new Map(),
     piProvider: {
       id: PROVIDER, name: DISPLAY_NAME, baseUrl: baseURL,
@@ -95,6 +95,15 @@ function safeFailure(code) {
   }
 }
 
+// Keep DSH retry and image-offload decisions intact without exposing upstream text or IDs.
+function safeDetails({ code, status, providerRetryAfterMs, offloadImages }) {
+  return { code, message: safeFailure(code),
+    ...(status === undefined ? {} : { status }),
+    ...(providerRetryAfterMs === undefined ? {} : { providerRetryAfterMs }),
+    ...(offloadImages === undefined ? {} : { offloadImages }),
+  }
+}
+
 async function* sanitize(stream, signal) {
   const iterator = stream[Symbol.asyncIterator]()
   const abort = Promise.withResolvers()
@@ -114,13 +123,12 @@ async function* sanitize(stream, signal) {
         yield chunk
         continue
       }
-      const { code } = chunk.reason.failure
-      yield { ...chunk, reason: { ...chunk.reason, failure: { code, message: safeFailure(code) } } }
+      yield { ...chunk, reason: { ...chunk.reason, failure: safeDetails(chunk.reason.failure) } }
     }
   } catch (error) {
-    if (error instanceof CodexAuthError) throw new LlmError(error.message, error.code)
-    throw new LlmError(safeFailure(error instanceof LlmError ? error.code : 'PI_AI_ERROR'),
-      error instanceof LlmError ? error.code : 'PI_AI_ERROR')
+    if (error instanceof CodexAuthError) throw LlmError.fromFailure({ code: error.code, message: error.message })
+    if (error instanceof LlmError) throw LlmError.fromFailure(safeDetails(error.failure))
+    throw new LlmError(safeFailure('PI_AI_ERROR'), 'PI_AI_ERROR')
   } finally {
     signal?.removeEventListener('abort', onAbort)
     if (!exhausted) void iterator.return?.().catch(() => {})
@@ -198,6 +206,11 @@ export function createCodexAdapter({ credentials, catalog = openaiCodexProvider(
       if (!discovery) return super.resolveModel(provider, model, callSignal)
       const { view, delegate } = await snapshot(callSignal)
       return withMetadata(await delegate.resolveModel(provider, model, callSignal), findModel(view.models, model))
+    }
+
+    imageRequestPricing(provider, model) {
+      return current ? current.delegate.imageRequestPricing(provider, model)
+        : super.imageRequestPricing(provider, model)
     }
 
     imageRequestTarget(provider, model, attachment) {

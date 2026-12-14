@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { CodexAuthError } from './auth.mjs'
 import { EDIT_IMAGE, GENERATE_IMAGE, maxReferences, missingImageReference, PARTIAL_IMAGE_RESULT,
   selectCodexImageReferences } from './image-references.mjs'
@@ -189,25 +190,53 @@ async function loadReferences(ctx, sessionId, selections, cut, signal) {
   return images
 }
 
-export function registerCodexImageTool(ctx, { signal: lifetime, loginSignal, ...options }) {
+export async function registerCodexImageTool(ctx, { signal: lifetime, loginSignal, credentialKey, ...options }) {
   const generate = createCodexImageGenerator(options)
   const committed = new WeakMap()
   const turns = new WeakMap()
+  const registry = new AgentToolRegistry()
+  // ToolStep captures declarations synchronously before agent/pre-step.
+  // Cache only availability and identity. The generator rechecks before sending.
+  let account
+  let revision = 0
+  async function refreshIdentity() {
+    const current = ++revision
+    account = undefined
+    try {
+      const identity = await options.credentials.catalogIdentity()
+      if (current === revision && !lifetime?.aborted) account = identity
+    } catch {} // A failed read must never expose a tool.
+  }
+  ctx.on('credentials/record-updated', key => {
+    if (key === credentialKey) void refreshIdentity()
+  })
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'turn/start') turns.set(session, { startSeq: event.seq })
-    if (event.type === 'turn/end') turns.delete(session)
+    if (event.type === 'turn/start') {
+      const agent = ctx.agents.get(session.id)
+      if (!agent || agent.session !== session || !account || lifetime?.aborted) return
+      turns.set(session, { agent, account, login: loginSignal?.(), startSeq: event.seq })
+      registry.set(agent, [GENERATE_IMAGE, EDIT_IMAGE])
+      return
+    }
+    const turn = turns.get(session)
+    if (!turn) return
+    if (event.type === 'step/start') turn.generatedBefore = event.seq
+    // Keep sibling calls in the same batch bound to the original definition.
+    if (event.type === 'turn/end' || (event.type === 'step/end' &&
+      (turn.submitted || turn.account !== account || turn.login?.aborted))) {
+      registry.set(turn.agent, [])
+      turns.delete(session)
+    }
   })
   const prompt = { type: 'string', required: true, description: 'Describe the image or edits.' }
 
   function register(name, description, parameters) {
-    // DSH admits tools and dispatches their calls serially for each agent step.
-    const admissions = new WeakMap()
-    ctx.tools.register(defineTool({
+    const tool = defineTool({
       name, description, parameters: { prompt, ...parameters }, output: imageOutput,
       async execute({ prompt: text, count, references: selections }, exec) {
-        const admitted = exec.agent && admissions.get(exec.agent)
-        if (!admitted || admitted.turn.login?.aborted) throw accountChanged()
-        const { turn, generatedBefore } = admitted
+        const turn = turns.get(exec.agent?.session)
+        if (!turn || turn.agent !== exec.agent || turn.login?.aborted) throw accountChanged()
+        const { generatedBefore } = turn
         if (turn.submitted) throw turnLimit()
         const signal = AbortSignal.any([exec.signal, lifetime, turn.login].filter(Boolean))
         // A model resuming an older request may still send the former count field.
@@ -244,22 +273,8 @@ export function registerCodexImageTool(ctx, { signal: lifetime, loginSignal, ...
           { type: 'text', text: PARTIAL_IMAGE_RESULT + JSON.stringify({ requested: 1, attachments: [ref] }) },
         ]
       },
-    }), {
-      async when({ agent, signal }) {
-        admissions.delete(agent)
-        const turn = turns.get(agent.session)
-        if (!turn || turn.submitted) return false
-        const login = loginSignal?.()
-        try {
-          const account = await options.credentials.catalogIdentity()
-          if (turns.get(agent.session) !== turn || lifetime?.aborted || signal.aborted) return false
-          if (!turn.bound) Object.assign(turn, { bound: true, account, login })
-          if (!account || account !== turn.account || turn.login?.aborted) return false
-          admissions.set(agent, { turn, generatedBefore: agent.session.seq })
-          return true
-        } catch { return false }
-      },
     })
+    ctx.effect(() => registry.register(tool), name)
   }
   register(GENERATE_IMAGE,
     'Generate one image from a text prompt using the signed-in ChatGPT Codex subscription. The image appears in the conversation.')
@@ -271,4 +286,6 @@ export function registerCodexImageTool(ctx, { signal: lifetime, loginSignal, ...
         index: { type: 'integer', required: true, description: 'One-based position within the selected source.' },
       } },
     } })
+  ctx.tools.include(registry)
+  await refreshIdentity()
 }

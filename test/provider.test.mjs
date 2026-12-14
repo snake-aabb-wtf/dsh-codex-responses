@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { zstdDecompressSync } from 'node:zlib'
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import { createCodexAdapter, PROVIDER } from '../src/provider.mjs'
 
 const account = Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'fixture-account' } })).toString('base64url')
@@ -63,6 +64,11 @@ test('a discovered model resolves and uses the same Responses transport on the s
   assert.equal(catalogReads, 1)
   const prepared = await adapter.prepareCall(PROVIDER, 'server-model')
   assert.deepEqual(prepared.model.inputModalities, ['text', 'image'])
+  const attachment = { width: 512, height: 512, bytes: 1000, attachmentId: 'fixture', mediaType: 'image/png' }
+  const target = adapter.imageRequestTarget(PROVIDER, 'server-model', attachment)
+  assert.equal(target.maxImageBytes, 786432)
+  const pricing = adapter.imageRequestPricing(PROVIDER, 'server-model')
+  assert.ok(pricing.priceImages([{ attachment }])[0].visualTokens > 0)
   assert.equal(prepared.model.context.contextWindow, 500000)
   assert.equal(prepared.model.reasoning.defaultEffort, 'low')
   const input = { provider: PROVIDER, model: 'server-model', reasoningEffort: 'low', messages: [] }
@@ -127,7 +133,9 @@ test('real Responses adapter projects text, usage, function calls and DSH tool h
   assert.equal(tool.name, 'lookup')
   assert.equal(first.at(-1).reason.kind, 'tool-calls')
   assert.equal(requests[0].store, false)
-  assert.equal(requests[0].tools[0].name, 'lookup')
+  const declarations = requests[0].input.find(item => item.type === 'additional_tools')
+  assert.equal(declarations.role, 'developer')
+  assert.equal(declarations.tools[0].name, 'lookup')
   const second = await collect(adapter.stream({ ...input, messages: [...input.messages,
     { role: 'assistant', source: { kind: 'model', provider: PROVIDER, model: input.model, replayState: first.at(-1).replayState }, content: [tool] },
     { role: 'tool', source: { kind: 'tool', callId: tool.id }, toolCallId: tool.id, content: [{ type: 'text', text: 'DSH tool result' }] },
@@ -146,6 +154,24 @@ test('upstream error bodies do not surface in stream chunks', async () => {
   assert.equal(result.at(-1).reason.kind, 'error')
   assert.equal(result.at(-1).reason.failure.code, 'AUTH')
   assert.doesNotMatch(JSON.stringify(result), /SYNTHETIC-SECRET/)
+})
+
+test('sanitized failures preserve DSH image offload and retry hints without leaking request IDs', async () => {
+  for (const details of [
+    { code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 10 },
+    { code: 'HTTP_429', status: 429, providerRetryAfterMs: 3000 },
+  ]) {
+    const adapter = createCodexAdapter({ credentials: { async accessToken() {
+      throw LlmError.fromFailure({ ...details, message: 'private error', requestId: 'private id' })
+    } } })
+    await assert.rejects(collect(adapter.stream({ provider: PROVIDER, model: 'gpt-6.1-sol', messages: [] })), error => {
+      assert.ok(error instanceof LlmError)
+      const { message, ...facts } = error.failure
+      assert.doesNotMatch(message, /private/)
+      assert.deepEqual(facts, details)
+      return true
+    })
+  }
 })
 
 test('cancelling a turn does not wait for a refresh or start inference', async () => {

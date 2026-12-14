@@ -2,14 +2,15 @@
 
 [简体中文](README.md) · English
 
-Use Codex models from your ChatGPT subscription in DeepSeek Harness Desktop `0.2.2-rc.3`, `0.2.2-rc.4`, and `0.2.2-rc.5`. The same plugin package supports all three versions. The plugin handles device-code sign-in, OAuth token refresh, and model discovery. DSH manages conversations, approvals, and tool execution.
+Use Codex models from your ChatGPT subscription in DeepSeek Harness Desktop `0.3.0-rc.1`. For DSH `0.2.2-rc.3` through `0.2.2-rc.5`, keep plugin `0.5.11`. The plugin handles device-code sign-in, OAuth token refresh, and model discovery. DSH manages conversations, approvals, and tool execution.
 
 ## Installation and sign-in on Windows
 
-1. Run `npm pack` from this directory to create `dsh-codex-responses-0.5.11.tgz`, which contains the plugin source and client bundle.
-2. In DSH Desktop, open **Plugins → Add plugin** and select the local `.tgz` file. You can also use the Desktop CLI and run `dsh plugin --profile desktop add <absolute-path-to-tgz>`.
-3. Open **Settings → ChatGPT** and select **Sign in with a device code** (使用设备码登录). Copy the code, select **Open the OpenAI verification page** (打开 OpenAI 验证页面), then enter the code and authorize sign-in in your browser.
-4. In the conversation's model picker, select a model and reasoning level from the **ChatGPT Subscription** group.
+1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.0.tgz`, which contains the plugin source and client bundle.
+2. Run `dsh plugin --profile desktop add --ignore-scripts "<absolute-path-to-tgz>"` with the Desktop CLI. The tarball loads directly without running dependency build scripts.
+3. Refresh **Plugins**, enable `dsh-codex-responses` under installed plugins, and check that its component is running.
+4. Open **Settings → ChatGPT** and select **Sign in with a device code** (使用设备码登录). Copy the code, select **Open the OpenAI verification page** (打开 OpenAI 验证页面), then enter the code and authorize sign-in in your browser.
+5. In the conversation's model picker, select a model and reasoning level from the **ChatGPT Subscription** group.
 
 After sign-in, the plugin refreshes the Codex model catalog about every five minutes. **Settings → ChatGPT** shows the model count and identifies the active catalog. It can use the live catalog, the latest catalog saved for the current account, or the built-in catalog.
 
@@ -47,7 +48,7 @@ Run `npm run check` to check syntax and `npm pack --dry-run` to inspect the pack
 $app = "$env:LOCALAPPDATA/Programs/DeepSeek Harness"
 $env:ELECTRON_RUN_AS_NODE = '1'
 $env:DSH_TEST_RUNTIME = "$app/resources/app.asar/dsh"
-& "$app/DeepSeek Harness.exe" --expose-internals --require ./test/desktop-runtime.cjs --test test/*.test.mjs
+& "$app/DeepSeek Harness.exe" --expose-internals --require ./test/desktop-runtime.cjs --test --test-isolation=none test/*.test.mjs
 ```
 
 The tests use synthetic OAuth grants and SSE responses.

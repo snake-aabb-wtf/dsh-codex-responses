@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-responses",
-  "version": "0.5.11",
+  "version": "0.6.0",
   "license": "MIT",
   "description": "ChatGPT Codex device authorization and Responses for DeepSeek Harness",
   "type": "module",
@@ -11,7 +11,7 @@
     "./typert": "./src/typert.mjs"
   },
   "files": ["src", "cordis.patch.yml", "README.md"],
-  "engines": { "node": ">=24", "dsh": "0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5" },
+  "engines": { "node": "^24.22.3 || >=26.13.1", "dsh": "^0.3.0-rc.1" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-api-remote-access", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-tool"] }
@@ -21,15 +21,15 @@
     "check": "node --check src/index.mjs && node --check src/client.cjs && node --check src/typert.mjs && node --check src/oauth-wire.mjs && node --check src/provider.mjs && node --check src/model-catalog.mjs && node --check src/floating-preferences.mjs && node --check src/account-profile.mjs && node --check src/subscription.mjs && node --check src/cost-usage.mjs && node --check src/cost-pricing.mjs && node --check src/cost-estimator.mjs && node --check src/cost-storage.mjs && node --check src/image-generation.mjs && node --check src/image-references.mjs"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.3.0",
+    "@earendil-works/pi-ai": "1.9.0",
     "zod": "^4.1.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-authorization": "0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5",
-    "@deepseek-ai/dsh-credentials": "0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5",
-    "@deepseek-ai/dsh-llm-pi-ai": "0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5",
-    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5"
+    "@deepseek-ai/dsh-authorization": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-credentials": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm-pi-ai": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "^0.3.0-rc.1"
   }
 }

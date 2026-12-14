@@ -10,11 +10,12 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { createUserMessage, LlmAdapter, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import SessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as nativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as nativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolsService, { defineTool } from '@deepseek-ai/dsh-tools'
 import { createCodexAdapter, PROVIDER } from '../src/provider.mjs'
 import { registerCodexImageTool } from '../src/image-generation.mjs'
@@ -49,8 +50,8 @@ test('native Agent Loop gates, executes, and sends back a DSH tool result', { ti
   const releaseGate = Promise.withResolvers()
   const presented = Promise.withResolvers()
   try {
-    for (const plugin of [SessionStore, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
-      ToolsService, nativeExecutor, AgentLoop]) await mount(plugin)
+    for (const plugin of [SessionStore, SessionDataService, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
+      ToolsService, nativeRegistry, AgentLoop]) await mount(plugin)
     const adapter = createCodexAdapter({ credentials: { status: async () => 'signed-in',
       accessToken: async () => `synthetic.${claim}.test` }, fetch: async (_url, init) => {
         input.push(JSON.parse(new Headers(init.headers).get('content-encoding') === 'zstd'
@@ -107,8 +108,8 @@ test('Codex Responses continuation sends a generated image to the vision model i
     await rm(home, { recursive: true, force: true })
   })
   const mount = async (plugin, config) => { const fiber = ctx.plugin(plugin, config); fibers.push(fiber); await fiber }
-  for (const plugin of [SessionStore, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
-    ToolsService, nativeExecutor, AgentLoop]) await mount(plugin)
+  for (const plugin of [SessionStore, SessionDataService, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
+    ToolsService, nativeRegistry, AgentLoop]) await mount(plugin)
   await mount(LocalAttachmentStore, { dshHome: home })
   const input = []
   const imageCall = { ...toolCall, name: 'codex_generate_image', arguments: '{"prompt":"An orange square"}' }
@@ -130,7 +131,8 @@ test('Codex Responses continuation sends a generated image to the vision model i
         },
       })
       pluginCtx.llm.registerAdapter([PROVIDER], adapter)
-      registerCodexImageTool(pluginCtx, {
+      await registerCodexImageTool(pluginCtx, {
+        credentialKey: 'fixture-key',
         credentials: { catalogIdentity: async () => 'fixture', accessToken: async () => 'fixture-subscription' },
         fetch: async () => Response.json({ data: [{ b64_json: png }] }),
       })
@@ -167,8 +169,8 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
     await rm(home, { recursive: true, force: true })
   })
   const mount = async (plugin, config) => { const fiber = ctx.plugin(plugin, config); fibers.push(fiber); await fiber }
-  for (const plugin of [SessionStore, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
-    ToolsService, nativeExecutor, AgentLoop]) await mount(plugin)
+  for (const plugin of [SessionStore, SessionDataService, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
+    ToolsService, nativeRegistry, AgentLoop]) await mount(plugin)
   await mount(LocalAttachmentStore, { dshHome: home })
   await mount(SessionQueryEngine)
 
@@ -217,7 +219,8 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
     inject: ['llm', 'agents', 'tools', 'attachments'],
     async apply(pluginCtx) {
       pluginCtx.llm.registerAdapter([provider], new TestAdapter())
-      registerCodexImageTool(pluginCtx, {
+      await registerCodexImageTool(pluginCtx, {
+        credentialKey: 'fixture-key',
         credentials: {
           catalogIdentity: async () => account,
           accessToken: async () => 'fixture-subscription',
@@ -266,6 +269,8 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
 
   assert.equal(await ask(false), false)
   account = 'fixture-account'
+  ctx.emit('credentials/record-updated', 'fixture-key')
+  await Promise.resolve()
   deny = true
   assert.equal(await ask(true), true)
   assert.equal(results().at(-1).data.message.isError, true)
@@ -274,6 +279,7 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
   deny = false
   replaceLogin = () => {
     account = 'replacement-account'
+    ctx.emit('credentials/record-updated', 'fixture-key')
     replaceLogin = undefined
   }
   assert.equal(await ask(true), true)
@@ -367,6 +373,7 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
   assert.ok(modelResult(textRouteResult.message).content.some(block => /generated/i.test(block.text)))
 
   account = undefined
+  ctx.emit('credentials/record-updated', 'fixture-key')
   assert.equal(await ask(false), false)
   assert.equal(fetches, 6)
 })

@@ -85,8 +85,8 @@ export function apply(ctx) {
     imageLogin = new AbortController()
   }
   ctx.effect(() => () => lifetime.abort(), 'dsh-codex login lifetime')
-  ctx.inject(['tools', 'attachments'], toolCtx => {
-    registerCodexImageTool(toolCtx, { credentials, oauth, signal: lifetime.signal, loginSignal: () => imageLogin.signal })
+  ctx.inject(['tools', 'attachments', 'agents'], async toolCtx => {
+    await registerCodexImageTool(toolCtx, { credentialKey: key, credentials, oauth, signal: lifetime.signal, loginSignal: () => imageLogin.signal })
   })
   const adapter = createCodexAdapter({ credentials, catalog, oauth, signal: lifetime.signal,
     onCatalogChange: () => ctx.emit('llm/models-updated', PROVIDER),

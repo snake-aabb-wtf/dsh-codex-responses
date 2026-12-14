@@ -2,14 +2,15 @@
 
 简体中文 · [English](README.en.md)
 
-在 DeepSeek Harness Desktop `0.2.2-rc.3`、`0.2.2-rc.4` 和 `0.2.2-rc.5` 中使用 ChatGPT 订阅的 Codex 模型。三个版本使用同一个插件包。插件负责设备码登录、OAuth 刷新和模型目录，DSH 负责对话、审批和工具执行。
+在 DeepSeek Harness Desktop `0.3.0-rc.1` 中使用 ChatGPT 订阅的 Codex 模型。仍在使用 DSH `0.2.2-rc.3` 至 `0.2.2-rc.5` 的用户请保留插件 `0.5.11`。插件负责设备码登录、OAuth 刷新和模型目录，DSH 负责对话、审批和工具执行。
 
 ## 安装与登录（Windows Desktop）
 
-1. 在本目录运行 `npm pack`，生成包含源码和客户端 bundle 的 `dsh-codex-responses-0.5.11.tgz`。
-2. 在 Desktop 的 **插件 → 安装插件** 中选择本地 `.tgz`，或用 Desktop 自带的 CLI 运行 `dsh plugin --profile desktop add <tgz的绝对路径>`。
-3. 打开 **设置 → ChatGPT**，点 **使用设备码登录**。复制设备码，点 **打开 OpenAI 验证页面**，在浏览器中输入设备码并授权。
-4. 在会话的模型选择器中，从 **ChatGPT Subscription** 分组选择模型和推理档位。
+1. 在本目录运行 `npm pack`，生成包含源码和客户端 bundle 的 `dsh-codex-responses-0.6.0.tgz`。
+2. 使用 Desktop 自带的 CLI 运行 `dsh plugin --profile desktop add --ignore-scripts "<tgz 的绝对路径>"`。本地包可直接加载，无需批准依赖的构建脚本。
+3. 在 **插件** 页点击 **刷新**，在 **已安装插件** 中启用 `dsh-codex-responses`，确认组件显示 **运行中**。
+4. 打开 **设置 → ChatGPT**，点 **使用设备码登录**。复制设备码，点 **打开 OpenAI 验证页面**，在浏览器中输入设备码并授权。
+5. 在会话的模型选择器中，从 **ChatGPT Subscription** 分组选择模型和推理档位。
 
 登录后，插件约每五分钟同步一次 Codex 模型目录。**设置 → ChatGPT** 显示模型数量和目录来源，包括在线目录、当前账号上次同步的目录和内置目录。
 
@@ -47,7 +48,7 @@ DSH 凭据服务以 `dsh-codex/codex-responses` 为键保存插件的 OAuth gran
 $app = "$env:LOCALAPPDATA/Programs/DeepSeek Harness"
 $env:ELECTRON_RUN_AS_NODE = '1'
 $env:DSH_TEST_RUNTIME = "$app/resources/app.asar/dsh"
-& "$app/DeepSeek Harness.exe" --expose-internals --require ./test/desktop-runtime.cjs --test test/*.test.mjs
+& "$app/DeepSeek Harness.exe" --expose-internals --require ./test/desktop-runtime.cjs --test --test-isolation=none test/*.test.mjs
 ```
 
 测试使用合成 OAuth grant 和 SSE 响应。
