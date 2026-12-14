@@ -13,7 +13,8 @@ const preferences = z.strictObject({ enabled: z.boolean(), position, items })
 const patch = preferences.partial().extend({ items: items.partial().optional() })
 const sessionId = z.string().min(1).max(160).nullable()
 const counter = z.number().int().nonnegative()
-const summary = z.strictObject({ usd: z.number().nonnegative(), priced: counter, unpriced: counter, awaitingRates: counter })
+const summary = z.strictObject({ usd: z.number().nonnegative(), priced: counter, unpriced: counter, awaitingRates: counter,
+  issue: z.enum(['network', 'format', 'missing', 'expired', 'conflict']).optional() })
 const estimate = z.strictObject({ sessionId, current: summary.nullable(), total: summary,
   currentUnavailable: z.boolean(), unreadableSessions: counter, ratesSyncedAt: counter.nullable() })
 const subscriptionItem = z.enum(['account', 'quota'])

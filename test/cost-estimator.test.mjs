@@ -117,14 +117,20 @@ test('an additional verified rate refreshes the estimate even at the same sync t
   let revision = 0
   const { estimator, floating } = fixture({ pricing: {
     getRate: () => revision === 0 ? undefined : rate,
+    getIssue: () => revision === 0 ? 'network' : undefined,
     getLastSync: () => 123,
     getRevision: () => revision,
   } })
   await floating.update({ enabled: true })
   const stream = estimator.observe('a')
-  assert.equal((await stream.next()).value.current.awaitingRates, 1)
+  const first = (await stream.next()).value
+  assert.equal(first.current.awaitingRates, 1)
+  assert.equal(first.current.issue, 'network')
+  assert.equal(first.total.issue, 'network')
   revision++
-  assert.equal((await stream.next()).value.total.usd, .006)
+  const recovered = (await stream.next()).value
+  assert.equal(recovered.total.usd, .006)
+  assert.equal(recovered.current.issue, undefined)
   await stream.return()
 })
 

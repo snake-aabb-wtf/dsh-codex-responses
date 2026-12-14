@@ -6,7 +6,7 @@ Use Codex models from your ChatGPT subscription in DeepSeek Harness Desktop `0.3
 
 ## Installation and sign-in on Windows
 
-1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.1.tgz`, which contains the plugin source and client bundle.
+1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.2.tgz`, which contains the plugin source and client bundle.
 2. Run `dsh plugin --profile desktop add --ignore-scripts "<absolute-path-to-tgz>"` with the Desktop CLI. The tarball loads directly without running dependency build scripts.
 3. Refresh **Plugins**, enable `dsh-codex-responses` under installed plugins, and check that its component is running.
 4. Open **Settings → ChatGPT** and select **Sign in with a device code** (使用设备码登录). Copy the code, select **Open the OpenAI verification page** (打开 OpenAI 验证页面), then enter the code and authorize sign-in in your browser.
@@ -35,6 +35,12 @@ Once signed in, the account card in **Settings → ChatGPT** shows your email, p
 Click the title bar to collapse or expand the overlay, or drag it to move the overlay. Both the expanded panel and the collapsed pill glide to any of the four edges when released nearby. The pill is vertical on the left or right and horizontal at the top or bottom. While docked, the details panel expands inward from its edge. Drag away from the edge to place it freely. You can reset its position in Settings. Your selections and position are saved when you close the overlay or upgrade the plugin.
 
 Release the collapsed pill near the left or right edge to slide it into a vertical dock. Click the docked pill to expand it toward the center of the window. Drag it away from the edge and release it to return to the horizontal layout.
+
+### Rate verification
+
+The plugin matches exact model IDs on OpenAI model pages and the Standard pricing table. It cross-checks both sources about every six hours. If one page is unavailable or its layout changes, the other can supply independently verified rates. The plugin retries after about five minutes. When prices conflict, units are unclear or a required tier is missing, the overlay shows the issue and uses previously verified rates while valid. Requests without applicable rates remain outside the subtotal until rates become available and the estimate is recalculated.
+
+The total input count determines the context tier for the entire request. Cache writes use the default retention period. Estimates reflect API token prices and exclude tool fees. They do not measure actual subscription charges.
 
 ## Credentials and uninstallation
 

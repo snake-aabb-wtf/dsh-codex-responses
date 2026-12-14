@@ -12,8 +12,8 @@ const isModelId = id => typeof id === 'string' && modelIdPattern.test(id)
 const isTimestamp = value => Number.isSafeInteger(value) && value >= 0
 const isRate = value => Number.isFinite(value) && value >= 0 && value < 1e10
 
-function invalidPricing() {
-  throw new Error('Unrecognized or conflicting OpenAI pricing.')
+function invalidPricing(reason = 'format') {
+  throw Object.assign(new Error('Unrecognized or conflicting OpenAI pricing.'), { reason })
 }
 
 function waitWhileActive(promise, signal) {
@@ -43,6 +43,8 @@ async function fetchMarkdown(fetch, url, signal) {
       Number(response.headers.get('content-length')) > responseLimit) {
     void response.body?.cancel().catch(() => {})
     if (response.status === 404 && !response.redirected) return undefined
+    if (!response.ok) invalidPricing('network')
+    if (mediaType !== 'text/markdown') invalidPricing('layout')
     invalidPricing()
   }
   const parts = []
@@ -94,7 +96,8 @@ function readTable(lines, start, layouts) {
       layout = cells
       needsDivider = true
     } else {
-      if (!layout || cells.length !== layout.length) invalidPricing()
+      if (!layout) invalidPricing('layout')
+      if (cells.length !== layout.length) invalidPricing()
       rows.push({ layout, cells })
     }
   }
@@ -120,7 +123,7 @@ const pacificClock = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_A
 
 function mergePromotions(first, second) {
   if (!first || !second) return first ?? second
-  if (first.boundaryDay !== second.boundaryDay || (first.zone && second.zone && first.zone !== second.zone)) invalidPricing()
+  if (first.boundaryDay !== second.boundaryDay || (first.zone && second.zone && first.zone !== second.zone)) invalidPricing('conflict')
   return { ...(second.zone ? second : first), expiryIsMinimum: first.expiryIsMinimum || second.expiryIsMinimum }
 }
 
@@ -157,7 +160,7 @@ function promotionValidity(lines) {
 function mergeRates(first = {}, second = {}) {
   const merged = {}
   for (const field of rateFields) {
-    if (first[field] !== undefined && second[field] !== undefined && first[field] !== second[field]) invalidPricing()
+    if (first[field] !== undefined && second[field] !== undefined && first[field] !== second[field]) invalidPricing('conflict')
     const rate = first[field] ?? second[field]
     if (rate !== undefined) merged[field] = rate
   }
@@ -178,13 +181,15 @@ const standardIntros = new Set([
 function parseModelPage(lines, id) {
   if (!lines) return undefined
   const pricing = uniqueIndex(lines, '## Pricing')
-  if (pricing < 0) invalidPricing()
+  if (pricing < 0) invalidPricing('layout')
   const declarations = lines.slice(0, pricing).filter(line => line.startsWith('Model ID:'))
   if (declarations.length !== 1 || declarations[0] !== `Model ID: \`${id}\``) invalidPricing()
   const end = lines.findIndex((line, index) => index > pricing && line.startsWith('## '))
   const section = lines.slice(pricing + 1, end < 0 ? undefined : end)
   const text = uniqueIndex(section, '### Text tokens')
-  if (text < 0 || (text > 0 && !standardIntros.has(section.slice(0, text).join(' ')))) invalidPricing()
+  if (text < 0) invalidPricing('layout')
+  const intro = section.slice(0, text).join(' ')
+  if (text > 0 && !standardIntros.has(intro) && /\$|\b(?:batch|flex|fast|ultrafast|priority|promotion\w*|discount\w*|context|per|only)\b/iu.test(intro)) invalidPricing()
 
   const fields = new Map([['Input', 'input'], ['Output', 'output'], ['Cached input', 'cacheRead'], ['Cache writes', 'cacheWrite']])
   const table = readTable(section, text + 1, new Set(['Metric|Price|Unit']))
@@ -211,6 +216,19 @@ function parseModelPage(lines, id) {
   const parsed = { short, promotion: promotionValidity(promotions), source: modelUrl(id) }
   if (!context.length) return parsed
 
+  // Some model pages quote absolute Standard rates instead of multipliers.
+  const quoted = /^- Above ([\d,K]+) input tokens, long-context rates apply to the entire request\. Standard input costs (\$[\d.]+), cached input costs (\$[\d.]+), and output costs (\$[\d.]+) per million tokens\.(?: Cache writes cost (\$[\d.]+) for 30 minutes or (\$[\d.]+) for 12 hours per million tokens\.)?$/u.exec(context[0])
+  if (quoted) {
+    const [, boundary, input, cached, output, write, extendedWrite] = quoted
+    const rates = { input: amount(input), cacheRead: amount(cached), output: amount(output) }
+    if (write) {
+      amount(extendedWrite)
+      rates.cacheWrite = amount(write)
+    }
+    parsed.long = { threshold: tokenCount(boundary), rates }
+    return parsed
+  }
+
   const doubles = /^- For requests with more than ([\d,K]+) input tokens, input and cache rates double and output costs (\d+(?:\.\d+)?) times the short-context rate for the full request\.$/u.exec(context[0])
   const multipliers = /^- (?:API |For [^,]+, )?prompts with (?:more than |>)\s*([\d,K]+) input tokens are priced at (\d+(?:\.\d+)?)x input( and cache rates)? and (\d+(?:\.\d+)?)x output for the full (?:request|session)(?: for standard, batch, and flex)?\.$/iu.exec(context[0])
   if (!doubles && !multipliers) invalidPricing()
@@ -236,13 +254,14 @@ function standardTable(lines, heading, layouts) {
   const index = layouts === specializedLayouts
     ? lines.findIndex((line, i) => line === heading && lines[i - 1] === 'Standard')
     : uniqueIndex(lines, heading)
+  if (index < 0) invalidPricing('layout')
   if (index < 2 || lines[index - 1] !== 'Standard' || lines[index - 2] !== 'Prices per 1M tokens.') invalidPricing()
   return readTable(lines, index + 1, layouts).rows
 }
 
 function readPricingPage(lines) {
   if (!lines) return undefined
-  if (lines[0] !== '# Pricing') invalidPricing()
+  if (lines[0] !== '# Pricing') invalidPricing('layout')
   const rows = standardTable(lines, '### Standard pricing data', flagshipLayouts)
   const specialized = lines.indexOf('Specialized models')
   if (specialized >= 0) {
@@ -262,7 +281,7 @@ function parsePricingPage(page, id) {
     const qualifier = /^(.*) \(<([\d,K]+) context length\)$/u.exec(label)
     if (label === id || qualifier?.[1] === id) matches.push({ prices, split: layout[1] === 'Short context input', qualifier })
   }
-  if (matches.length > 1) invalidPricing()
+  if (matches.length > 1) invalidPricing('conflict')
   if (!matches.length) return undefined
 
   const [{ prices, split, qualifier }] = matches
@@ -329,10 +348,10 @@ function validateEntry(entry, time) {
 function combine(id, model, pricing, checkedAt) {
   if (!model && !pricing) return undefined
   if (model?.long?.threshold !== undefined && pricing?.long?.threshold !== undefined &&
-      model.long.threshold !== pricing.long.threshold) invalidPricing()
+      model.long.threshold !== pricing.long.threshold) invalidPricing('conflict')
   const promotion = mergePromotions(model?.promotion, pricing?.promotion)
   const validUntil = promotion?.validUntil
-  if (validUntil !== undefined && validUntil <= checkedAt) return undefined
+  if (validUntil !== undefined && validUntil <= checkedAt) invalidPricing('expired')
   const long = model?.long || pricing?.long ? {
     threshold: model?.long?.threshold ?? pricing?.long?.threshold,
     rates: mergeRates(model?.long?.rates, pricing?.long?.rates),
@@ -384,6 +403,7 @@ function applyRate(history, entry) {
 export function createPricingCatalog({ fetch = globalThis.fetch, now = Date.now,
   readCache = async () => undefined, writeCache = async () => {} } = {}) {
   const histories = new Map()
+  const issues = new Map()
   const nextCheck = new Map()
   const inFlight = new Map()
   let lastSync = null
@@ -418,7 +438,7 @@ export function createPricingCatalog({ fetch = globalThis.fetch, now = Date.now,
           (i > 0 && (startOf(entry) < endOf(history[i - 1]) || entry.checkedAt < history[i - 1].checkedAt)))) continue
         remember(history)
         const latest = history.at(-1)
-        nextCheck.set(id, Math.min(latest.checkedAt + refreshMs, endOf(latest)))
+        nextCheck.set(id, Math.min(latest.checkedAt + (latest.sources.length === 2 ? refreshMs : retryMs), endOf(latest)))
       }
     }).catch(() => {})
     return loading
@@ -426,22 +446,43 @@ export function createPricingCatalog({ fetch = globalThis.fetch, now = Date.now,
 
   async function refresh(id, signal, getPricing) {
     let entry
+    let issue
     try {
-      const documents = await waitWhileActive(Promise.all([fetchMarkdown(fetch, modelUrl(id), signal), getPricing()]), signal)
-      if (documents && !signal?.aborted) {
-        const [model, pricing] = documents
-        entry = combine(id, parseModelPage(model, id), parsePricingPage(pricing, id), now())
+      const results = await waitWhileActive(Promise.allSettled([
+        fetchMarkdown(fetch, modelUrl(id), signal).then(lines => parseModelPage(lines, id)),
+        getPricing().then(page => parsePricingPage(page, id)),
+      ]), signal)
+      if (!results || signal?.aborted) return false
+      // Unavailable documents are independent. Never ignore contradictory or ambiguous evidence.
+      const problems = results.filter(result => result.status === 'rejected')
+        .map(result => ['conflict', 'format', 'layout'].includes(result.reason?.reason) ? result.reason.reason : 'network')
+      const unsafe = problems.find(reason => reason === 'conflict' || reason === 'format')
+      if (unsafe) invalidPricing(unsafe)
+      const [model, pricing] = results.map(result => result.value)
+      entry = combine(id, model, pricing, now())
+      if (!entry) issue = model || pricing || problems.includes('layout') ? 'format' : problems[0] ?? 'missing'
+      const previous = histories.get(id)?.at(-1)
+      if (entry && entry.sources.length === 1 && previous &&
+          ((previous.long && !entry.long) || (previous.validUntil && !previous.validUntilBasis && previous.validUntil > now() && !entry.validUntil))) {
+        entry = undefined
+        issue = 'format'
       }
-    } catch {
-      // A bad response never replaces the last validated rate for this model.
+    } catch (error) {
+      issue = error.reason ?? 'format'
     }
     if (signal?.aborted) return false
+    if (issues.get(id) !== issue) {
+      if (issue) issues.set(id, issue)
+      else issues.delete(id)
+      revision++
+    }
     if (entry) {
       const history = histories.get(id) ?? []
       applyRate(history, entry)
       remember(history)
     }
-    nextCheck.set(id, entry ? Math.min(entry.checkedAt + refreshMs, endOf(entry)) : now() + retryMs)
+    const delay = entry?.sources.length === 2 ? refreshMs : retryMs
+    nextCheck.set(id, entry ? Math.min(entry.checkedAt + delay, endOf(entry)) : now() + retryMs)
     return Boolean(entry)
   }
 
@@ -499,5 +540,8 @@ export function createPricingCatalog({ fetch = globalThis.fetch, now = Date.now,
     return undefined
   }
 
-  return { load, sync, getRate, getLastSync: () => lastSync, getRevision: () => revision }
+  function getIssue(id, time) {
+    return issues.get(id) ?? (histories.has(id) && !getRate(id, time) ? 'expired' : undefined)
+  }
+  return { load, sync, getRate, getIssue, getLastSync: () => lastSync, getRevision: () => revision }
 }

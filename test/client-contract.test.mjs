@@ -403,6 +403,21 @@ test('collapsed summaries expose compact labels, two quota values and a separate
   assert.deepEqual(texts(summaries[2]), ['5 小时', '68%', '7 天', '39%', '上次'])
 })
 
+test('collapsed cost pane explains a conflict without displaying a zero price', async () => {
+  const current = { usd: 0, priced: 0, unpriced: 1, awaitingRates: 1, issue: 'conflict' }
+  const states = [{ sessionId: null, current, total: current }]
+  const { render } = await mountFloating({
+    async floatingPreferences() {
+      return { ok: true, value: { enabled: true, position: null, items: { apiCost: true, account: false, quota: false } } }
+    },
+  }, {
+    useState(initial) { return [initial === undefined ? states.shift() : initial, () => {}] },
+  })
+  const [content] = render().props.summary[0].children
+  const texts = descendants(content.type(content.props)).filter(node => typeof node === 'string')
+  assert.deepEqual(texts, ['会话', '官方标价冲突'])
+})
+
 for (const interruption of ['stream ended', 'stream stalled']) {
   test(`a mounted quota pane reconnects after its ${interruption}`, async () => {
     const ready = { kind: 'quota', status: 'ready', windows: [

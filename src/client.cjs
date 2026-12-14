@@ -17,7 +17,8 @@ window.__ModuleLoader__.load({ id: 'dsh-codex-responses', factory: require => {
   const preferencePatch = preferences.partial().extend({ items: items.partial().optional() })
   const sessionIdSchema = z.string().min(1).max(160).nullable()
   const counter = z.number().int().nonnegative()
-  const summary = z.strictObject({ usd: z.number().nonnegative(), priced: counter, unpriced: counter, awaitingRates: counter })
+  const summary = z.strictObject({ usd: z.number().nonnegative(), priced: counter, unpriced: counter, awaitingRates: counter,
+    issue: z.enum(['network', 'format', 'missing', 'expired', 'conflict']).optional() })
   const estimate = z.strictObject({ sessionId: sessionIdSchema, current: summary.nullable(), total: summary,
     currentUnavailable: z.boolean(), unreadableSessions: counter, ratesSyncedAt: counter.nullable() })
   const subscriptionItem = z.enum(['account', 'quota'])
@@ -501,9 +502,11 @@ window.__ModuleLoader__.load({ id: 'dsh-codex-responses', factory: require => {
   }
 
   const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 })
+  const priceIssues = { network: '标价获取失败', format: '标价格式无法核实', missing: '未找到官方标价',
+    expired: '无对应时段标价', conflict: '官方标价冲突' }
   function displayAmount(sample, incomplete = false) {
     if (!sample) return '—'
-    if (!incomplete && sample.priced === 0 && sample.awaitingRates > 0 && sample.awaitingRates === sample.unpriced) return '暂无可用标价'
+    if (!incomplete && sample.priced === 0 && sample.awaitingRates > 0 && sample.awaitingRates === sample.unpriced) return priceIssues[sample.issue] ?? '正在查询标价'
     if (sample.priced === 0 && (sample.unpriced || incomplete)) return '暂无可估算金额'
     if (sample.priced === 0) return '暂无用量'
     return sample.usd > 0 && sample.usd < .0001 ? '<$0.0001' : money.format(sample.usd)
@@ -771,6 +774,7 @@ window.__ModuleLoader__.load({ id: 'dsh-codex-responses', factory: require => {
       : [value.total.priced > 0 ? `${value.total.priced} 笔已计价` : '',
         value.total.priced > 0 && (value.total.unpriced > 0 || value.unreadableSessions > 0) ? '全部累计为已计价小计' : '',
         value.total.unpriced > 0 ? `${value.total.unpriced} 笔未计价` : '',
+        value.total.issue ? priceIssues[current?.issue ?? value.total.issue] + (value.total.awaitingRates ? '' : '，沿用已验证费率') : '',
         value.unreadableSessions > 0 ? `${value.unreadableSessions} 个会话暂不可读` : '',
         Number.isFinite(value.ratesSyncedAt) ? `费率同步于 ${new Date(value.ratesSyncedAt).toLocaleDateString()}` : '',
       ].filter(Boolean).join(' · ')

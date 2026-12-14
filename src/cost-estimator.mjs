@@ -92,12 +92,15 @@ export function createCostEstimator({ query, liveSession, pricing, publishedMode
     for (const [id, entry] of entries) {
       if (entry.rateRevision !== rateRevision) {
         let awaitingRates = 0
+        let issue
         const summary = summarizeUsage(entry.usage, (model, at) => {
           const rate = pricing.getRate(model, at)
+          const reason = pricing.getIssue?.(model, at)
+          if (reason && (!issue || reason === 'conflict')) issue = reason
           if (!rate) awaitingRates++
           return rate
         })
-        entry.summary = { ...summary, awaitingRates }
+        entry.summary = { ...summary, awaitingRates, ...(issue && { issue }) }
         entry.rateRevision = rateRevision
       }
       const summary = entry.summary
@@ -107,6 +110,7 @@ export function createCostEstimator({ query, liveSession, pricing, publishedMode
       total.priced += summary.priced
       total.unpriced += summary.unpriced
       total.awaitingRates += summary.awaitingRates
+      if (summary.issue && (!total.issue || summary.issue === 'conflict')) total.issue = summary.issue
     }
     syncPricing(state, models)
     return { total, bySession, unavailable, ratesSyncedAt }

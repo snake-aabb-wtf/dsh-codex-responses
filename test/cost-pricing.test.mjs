@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createPricingCatalog } from '../src/cost-pricing.mjs'
+import { summarizeUsage } from '../src/cost-usage.mjs'
 
 const docs = 'https://developers.openai.com/api/docs'
 const pricingUrl = `${docs}/pricing.md`
@@ -129,6 +130,27 @@ test('cross-checks verified Sol Standard short and long rates, including default
   assert.equal(catalog.getRate(upcoming, verifiedAt), undefined)
 })
 
+test('prices Astra at the inclusive short boundary and the entire request above it', async () => {
+  const id = 'gpt-6.3-astra'
+  const notes = '- Above 272,000 input tokens, long-context rates apply to the entire request. Standard input costs $16, cached input costs $0.80, and output costs $60 per million tokens. Cache writes cost $20 for 30 minutes or $40 for 12 hours per million tokens.'
+  const table = pricePage([longHeader, longDivider,
+    '| gpt-6.3-astra | $8 | $40 | $0.40 | $10 | $20 | $16 | $60 | $0.80 | $20 | $40 |'].join('\n'),
+  'Short context: ≤272K input tokens. Long context: >272K input tokens.')
+  const model = modelPage(id, { input: '$8', cached: '$0.40', output: '$40', write: '$10', notes })
+  const { catalog } = setup(new Map([[modelUrl(id), model], [pricingUrl, table]]))
+  await catalog.sync([id])
+  const cost = inputTokens => summarizeUsage({ unpriced: 0, requests: [{
+    model: id, time: verifiedAt - day, inputTokens, cacheReadTokens: 1000, cacheWriteTokens: 1000, outputTokens: 1000,
+  }] }, catalog.getRate)
+  assert.deepEqual(cost(270000), { priced: 1, unpriced: 0, usd: 2.2104 })
+  assert.deepEqual(cost(270001), { priced: 1, unpriced: 0, usd: 4.400816 })
+  for (const bad of [model.replace('$60', '$65'), model.replace('272,000', '300,000'), model.replace('per million', 'per thousand')]) {
+    const conflict = setup(new Map([[modelUrl(id), bad], [pricingUrl, table]]))
+    await conflict.catalog.sync([id])
+    assert.equal(conflict.catalog.getRate(id), undefined)
+  }
+})
+
 test('uses a model-only published context rule without a model allowlist', async () => {
   const { catalog } = setup(new Map([[modelUrl(upcoming), modelPage(upcoming, { write: '$1.5',
     notes: '- Prompts with more than 320K input tokens are priced at 2x input and cache rates and 1.5x output for the full request.',
@@ -198,6 +220,59 @@ Fast
   assert.deepEqual(catalog.getRate('gpt-5.3-codex', verifiedAt)?.short, { input: 1.75, cacheRead: 0.175, output: 14 })
 })
 
+test('either exact Standard source survives independent timeouts and layout changes', async () => {
+  const table = pricePage([shortHeader, shortDivider, newRow].join('\n'))
+  const model = modelPage(upcoming)
+  for (const failed of [pricingUrl, modelUrl(upcoming)]) {
+    for (const problem of [() => { throw Error('offline') }, () => new Response('', { status: 503 }), '# New layout']) {
+      const docs = new Map([[pricingUrl, table], [modelUrl(upcoming), model]])
+      docs.set(failed, problem)
+      const { catalog, advance } = setup(docs)
+      await catalog.sync([upcoming])
+      const rate = catalog.getRate(upcoming)
+      assert.equal(rate.short.input, 1.2)
+      assert.deepEqual(rate.sources, [...docs.keys()].filter(url => url !== failed))
+      assert.equal(catalog.getIssue(upcoming, verifiedAt), undefined)
+      docs.set(failed, failed === pricingUrl ? table : model)
+      advance(300_000)
+      await catalog.sync([upcoming])
+      assert.equal(catalog.getRate(upcoming).sources.length, 2)
+    }
+  }
+})
+
+test('explains unavailable rates, clears the issue and reprices earlier usage on recovery', async () => {
+  const docs = new Map()
+  const { catalog, advance } = setup(docs)
+  for (const [problem, reason] of [[undefined, 'missing'], ['# New layout', 'format'],
+    [() => { throw Error('connection details') }, 'network']]) {
+    docs.set(pricingUrl, problem)
+    const revision = catalog.getRevision()
+    await catalog.sync([upcoming])
+    assert.equal(catalog.getIssue(upcoming, verifiedAt), reason)
+    assert.ok(catalog.getRevision() > revision)
+    advance(300_000)
+  }
+  docs.set(modelUrl(upcoming), modelPage(upcoming))
+  await catalog.sync([upcoming])
+  assert.equal(catalog.getIssue(upcoming, verifiedAt), undefined)
+  assert.equal(catalog.getRate(upcoming, verifiedAt).short.output, 6)
+})
+
+test('a partial refresh cannot silently remove known long-context rates', async () => {
+  const docs = new Map([[pricingUrl, pricePage(
+    [longHeader, longDivider, solRow.replace(sol, upcoming)].join('\n'),
+    'Short context: ≤272K input tokens. Long context: >272K input tokens.')]])
+  const { catalog, advance } = setup(docs)
+  await catalog.sync([upcoming])
+  advance()
+  docs.delete(pricingUrl)
+  docs.set(modelUrl(upcoming), modelPage(upcoming, { input: '$2', cached: '$0.10', output: '$10' }))
+  await catalog.sync([upcoming])
+  assert.equal(catalog.getRate(upcoming).long.rates.output, 15)
+  assert.equal(catalog.getIssue(upcoming, verifiedAt), 'format')
+})
+
 test('preserves the last validated entry across same-tier conflicts and subsequent outages', async () => {
   const documents = new Map([[modelUrl(upcoming), modelPage(upcoming)]])
   const { catalog, advance, cache } = setup(documents)
@@ -209,6 +284,7 @@ test('preserves the last validated entry across same-tier conflicts and subseque
   advance()
   await catalog.sync([upcoming])
   assert.deepEqual(catalog.getRate(upcoming, verifiedAt), original)
+  assert.equal(catalog.getIssue(upcoming, verifiedAt), 'conflict')
   assert.equal(catalog.getLastSync(), verifiedAt)
   assert.deepEqual(cache(), persisted)
 
