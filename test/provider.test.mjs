@@ -40,7 +40,7 @@ test('a discovered model resolves and uses the same Responses transport on the s
       assert.equal(expected, identity)
       return token
     },
-  }, catalogFetch: async () => {
+  }, versions: { resolve: () => '1.2.3' }, catalogFetch: async () => {
     catalogReads++
     return Response.json({ models: [{ slug: 'server-model', display_name: 'Server Model', visibility: 'list',
       context_window: 500000, input_modalities: ['text', 'image'], supported_reasoning_levels: [{ effort: 'low' }], default_reasoning_level: 'low',
@@ -84,7 +84,7 @@ test('cancelling model resolution does not cancel or wait for a shared directory
   const started = Promise.withResolvers()
   const upstream = Promise.withResolvers()
   const adapter = createCodexAdapter({ credentials: { catalogIdentity: async () => 'account', accessToken: async () => token },
-    catalogFetch: async () => { started.resolve(); return upstream.promise },
+    versions: { resolve: () => '1.2.3' }, catalogFetch: async () => { started.resolve(); return upstream.promise },
   })
   const controller = new AbortController()
   const resolving = adapter.resolveModel(PROVIDER, 'gpt-6.1-sol', controller.signal)

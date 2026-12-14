@@ -88,7 +88,9 @@ export function apply(ctx) {
   ctx.inject(['tools', 'attachments', 'agents'], async toolCtx => {
     await registerCodexImageTool(toolCtx, { credentialKey: key, credentials, oauth, signal: lifetime.signal, loginSignal: () => imageLogin.signal })
   })
-  const adapter = createCodexAdapter({ credentials, catalog, oauth, signal: lifetime.signal,
+  const profile = ctx.get('profileContext')
+  const storage = profile?.name === 'desktop' && profile.dir ? createCostStorage(profile.dir) : undefined
+  const adapter = createCodexAdapter({ credentials, catalog, oauth, storage, signal: lifetime.signal,
     onCatalogChange: () => ctx.emit('llm/models-updated', PROVIDER),
     image: {
       resolveAttachments: () => ctx.get('attachments'),
@@ -112,8 +114,6 @@ export function apply(ctx) {
       ctx.emit('llm/models-updated', PROVIDER)
     }
   })
-  const profile = ctx.get('profileContext')
-  const storage = profile?.name === 'desktop' && profile.dir ? createCostStorage(profile.dir) : undefined
   const floating = storage && createFloatingPreferences({ ...storage, signal: lifetime.signal })
   const estimator = floating && createCostEstimator({ floating, signal: lifetime.signal,
     pricing: createPricingCatalog(storage),

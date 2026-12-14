@@ -6,13 +6,15 @@
 
 ## 安装与登录（Windows Desktop）
 
-1. 在本目录运行 `npm pack`，生成包含源码和客户端 bundle 的 `dsh-codex-responses-0.6.0.tgz`。
+1. 在本目录运行 `npm pack`，生成包含源码和客户端 bundle 的 `dsh-codex-responses-0.6.1.tgz`。
 2. 使用 Desktop 自带的 CLI 运行 `dsh plugin --profile desktop add --ignore-scripts "<tgz 的绝对路径>"`。本地包可直接加载，无需批准依赖的构建脚本。
 3. 在 **插件** 页点击 **刷新**，在 **已安装插件** 中启用 `dsh-codex-responses`，确认组件显示 **运行中**。
 4. 打开 **设置 → ChatGPT**，点 **使用设备码登录**。复制设备码，点 **打开 OpenAI 验证页面**，在浏览器中输入设备码并授权。
 5. 在会话的模型选择器中，从 **ChatGPT Subscription** 分组选择模型和推理档位。
 
 登录后，插件约每五分钟同步一次 Codex 模型目录。**设置 → ChatGPT** 显示模型数量和目录来源，包括在线目录、当前账号上次同步的目录和内置目录。
+
+模型目录会按客户端版本变化。插件每次同步时读取 `CODEX_HOME`（默认 `~/.codex`）下 `models_cache.json` 的 `client_version`，每六小时向 npm 查询一次 `@openai/codex` 的稳定版，并与上次成功同步时使用的版本比较，选取最新的有效版本。npm 请求不携带登录凭据，查询失败后约五分钟重试。桌面端在当前配置的 `dsh-codex-client.json` 中仅保存版本号。没有可用版本时，首次加载使用内置目录。模型和访问权限始终由 DSH 当前登录的账号决定。
 
 ## 用 Codex 订阅生图
 

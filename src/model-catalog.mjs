@@ -1,4 +1,8 @@
-const catalogURL = 'https://chatgpt.com/backend-api/codex/models?client_version=0.170.0'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { readJson } from './cost-storage.mjs'
+
+const catalogURL = 'https://chatgpt.com/backend-api/codex/models'
 const refreshMs = 300_000
 const retryMs = 30_000
 const responseLimit = 8 * 1024 * 1024
@@ -40,8 +44,8 @@ function projectCatalog(payload, bundled) {
   return [...listed.values()]
 }
 
-async function readBody(response) {
-  if (Number(response.headers.get('content-length')) > responseLimit) {
+async function readBody(response, limit = responseLimit) {
+  if (Number(response.headers.get('content-length')) > limit) {
     await response.body?.cancel().catch(() => {})
     throw new Error('Codex catalog exceeds its byte limit.')
   }
@@ -49,13 +53,54 @@ async function readBody(response) {
   let size = 0
   for await (const chunk of response.body ?? []) {
     size += chunk.byteLength
-    if (size > responseLimit) throw new Error('Codex catalog exceeds its byte limit.')
+    if (size > limit) throw new Error('Codex catalog exceeds its byte limit.')
     parts.push(chunk)
   }
   return Buffer.concat(parts).toString('utf8')
 }
 
-export function createModelCatalog({ credentials, oauth, fetch, bundled, now = Date.now, signal, onChange }) {
+const stable = value => typeof value === 'string' && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/u.test(value)
+
+// Only the version is shared across accounts. Always discover models with DSH's own login.
+export function createClientVersions({ storage, now = Date.now, registryFetch = globalThis.fetch,
+  cacheFile = join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'models_cache.json') } = {}) {
+  let nextCheck = 0
+  let latest
+  let saved
+  return {
+    async resolve(signal) {
+      saved ??= await storage?.readVersion()
+      const local = (await readJson(cacheFile, responseLimit))?.client_version
+      if (now() >= nextCheck) {
+        try {
+          const timeout = AbortSignal.timeout(1800)
+          const response = await registryFetch('https://registry.npmjs.org/@openai%2fcodex/latest', {
+            redirect: 'error', credentials: 'omit', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          })
+          if (!response.ok) {
+            await response.body?.cancel()
+            throw new Error('Version lookup failed')
+          }
+          const pkg = JSON.parse(await readBody(response, 256 * 1024))
+          if (pkg.name !== '@openai/codex' || !stable(pkg.version)) throw new Error('Invalid Codex version')
+          latest = pkg.version
+          nextCheck = now() + 6 * 60 * 60_000
+        } catch {
+          if (!signal?.aborted) nextCheck = now() + refreshMs
+        }
+      }
+      return [local, latest, saved].filter(stable).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0]
+    },
+    async remember(version) {
+      if (version === saved) return
+      saved = version
+      await storage?.writeVersion(version)
+    },
+  }
+}
+
+export function createModelCatalog({ credentials, oauth, fetch, bundled, now = Date.now, signal, onChange,
+  storage, versions = createClientVersions({ storage, now }) }) {
   let active
 
   function setState(identity) {
@@ -87,14 +132,19 @@ export function createModelCatalog({ credentials, oauth, fetch, bundled, now = D
   }
 
   async function refresh(state) {
-    const requestSignal = AbortSignal.any([state.controller.signal, AbortSignal.timeout(5000), ...(signal ? [signal] : [])])
+    const lifetime = AbortSignal.any([state.controller.signal, ...(signal ? [signal] : [])])
+    let version
     let models
     let authoritative = false
     let transient = true
     try {
+      version = await versions.resolve(lifetime)
+      lifetime.throwIfAborted()
+      if (!stable(version)) throw new Error('Codex version unavailable')
+      const requestSignal = AbortSignal.any([lifetime, AbortSignal.timeout(5000)])
       const token = await credentials.accessToken(oauth, state.identity)
       requestSignal.throwIfAborted()
-      const response = await fetch(catalogURL, {
+      const response = await fetch(`${catalogURL}?client_version=${version}`, {
         method: 'GET', redirect: 'error', signal: requestSignal,
         headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, 'ChatGPT-Account-Id': state.identity },
       })
@@ -119,6 +169,7 @@ export function createModelCatalog({ credentials, oauth, fetch, bundled, now = D
     const delay = authoritative ? refreshMs : retryMs
     state.nextCheck = now() + delay
     scheduleRefresh(delay)
+    if (authoritative) void versions.remember?.(version).catch(() => {})
     if (authoritative || !transient) {
       state.authoritative = true
       publish(state, models ?? unavailable.models, authoritative ? 'upstream' : 'unavailable')

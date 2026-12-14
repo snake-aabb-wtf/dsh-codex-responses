@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createModelCatalog } from '../src/model-catalog.mjs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createClientVersions, createModelCatalog } from '../src/model-catalog.mjs'
+import { createCostStorage } from '../src/cost-storage.mjs'
 
 const fallback = [{ id: 'bundled-only' }]
 const remoteRow = { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2 Sol', visibility: 'list', input_modalities: ['text', 'image'],
   context_window: 500000, default_reasoning_level: 'medium', supported_reasoning_levels: [{ effort: 'medium' }, { effort: 'max' }],
 }
 
-function setup(fetch) {
+function setup(fetch, versions = { resolve: () => '1.2.3' }) {
   let identity = 'account-one'
   let now = 0
   const catalog = createModelCatalog({ credentials: {
@@ -16,7 +20,7 @@ function setup(fetch) {
       assert.equal(expected, identity)
       return 'synthetic-bearer'
     },
-  }, fetch, bundled: fallback, now: () => now })
+  }, fetch, bundled: fallback, now: () => now, versions })
   return { catalog, switchTo: value => { identity = value }, expire: () => { now += 600_000 } }
 }
 
@@ -40,6 +44,73 @@ test('fetches one authenticated catalog concurrently and discards hidden rows an
   assert.equal(first.models[0].contextWindow, 500000)
   assert.equal(first.models[0].thinkingLevelMap.off, null)
   assert.equal(first.source, 'upstream')
+})
+
+test('requests the Astra-capable catalog and projects supported input modalities', async () => {
+  const { catalog } = setup(async url => {
+    assert.equal(new URL(url).searchParams.get('client_version'), '1.2.3')
+    const astra = { ...remoteRow, slug: 'gpt-6.3-astra', display_name: 'GPT-6.3-Astra', input_modalities: ['text', 'image', 'audio'] }
+    return Response.json({ models: [astra] })
+  })
+  const { models } = await catalog.load()
+  assert.equal(models[0]?.id, 'gpt-6.3-astra')
+  assert.deepEqual(models[0].input, ['text', 'image'])
+})
+
+test('tracks local upgrades, refreshes npm independently and retains a successful version offline', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'codex-client-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const cacheFile = join(dir, 'models_cache.json')
+  const storage = createCostStorage(dir)
+  let now = 0
+  let calls = 0
+  const registryFetch = async (url, init) => {
+    calls++
+    assert.equal(url, 'https://registry.npmjs.org/@openai%2fcodex/latest')
+    assert.equal(init.credentials, 'omit')
+    assert.equal(init.headers, undefined)
+    assert.equal(init.redirect, 'error')
+    return Response.json({ name: '@openai/codex', version: calls === 1 ? '0.99.9' : '1.0.0' })
+  }
+  const versions = createClientVersions({ storage, cacheFile, registryFetch, now: () => now })
+  assert.equal(await versions.resolve(), '0.99.9')
+  await writeFile(cacheFile, JSON.stringify({ client_version: '0.100.0' }))
+  assert.equal(await versions.resolve(), '0.100.0')
+  assert.equal(calls, 1)
+  now += 6 * 3600_000
+  assert.equal(await versions.resolve(), '1.0.0')
+  await versions.remember('1.0.0')
+  await writeFile(cacheFile, '{')
+  const offline = createClientVersions({ storage, cacheFile, registryFetch: async () => { throw Error() } })
+  assert.equal(await offline.resolve(), '1.0.0')
+})
+
+test('invalid metadata falls back without sending credentials and retries after five minutes', async () => {
+  let now = 0
+  let calls = 0
+  const versions = createClientVersions({ now: () => now, cacheFile: 'missing-cache.json',
+    registryFetch: async () => Response.json({ name: '@openai/codex', version: ++calls === 1 ? '1.2.3-beta' : '1.2.4' }) })
+  let url
+  const { catalog, expire } = setup(async value => { url = value; return Response.json({ models: [remoteRow] }) }, versions)
+  assert.equal((await catalog.load()).source, 'bundled')
+  assert.equal(url, undefined)
+  expire()
+  now += 300_000
+  assert.equal((await catalog.load()).source, 'upstream')
+  assert.equal(new URL(url).searchParams.get('client_version'), '1.2.4')
+})
+
+test('only successful catalog reads persist a version and storage errors do not hide models', async () => {
+  const saved = []
+  let ok = false
+  const { catalog, expire } = setup(async () => ok ? Response.json({ models: [remoteRow] }) : new Response('', { status: 403 }),
+    { resolve: () => '3.4.5', async remember(version) { saved.push(version); throw Error() } })
+  await catalog.load()
+  assert.deepEqual(saved, [])
+  expire()
+  ok = true
+  assert.equal((await catalog.load()).source, 'upstream')
+  assert.deepEqual(saved, ['3.4.5'])
 })
 
 test('transient failures fall back only before an authoritative result; empty stays empty', async () => {

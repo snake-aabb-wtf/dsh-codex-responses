@@ -136,7 +136,7 @@ async function* sanitize(stream, signal) {
 }
 
 export function createCodexAdapter({ credentials, catalog = openaiCodexProvider(), oauth = catalog.auth.oauth,
-  fetch = (...args) => globalThis.fetch(...args), catalogFetch = fetch, image, signal, onCatalogChange }) {
+  fetch = (...args) => globalThis.fetch(...args), catalogFetch = fetch, image, signal, onCatalogChange, storage, versions }) {
   const bundled = catalog.getModels()
   const auth = { credentials: emptyStore, authContext }
   const makeOptions = (models, resolveApiKey) => {
@@ -144,7 +144,7 @@ export function createCodexAdapter({ credentials, catalog = openaiCodexProvider(
     return { profiles: () => profiles, resolveApiKey, auth, ...image }
   }
   const discovery = credentials.catalogIdentity && createModelCatalog({
-    credentials, oauth, fetch: catalogFetch, bundled, signal, onChange: onCatalogChange,
+    credentials, oauth, fetch: catalogFetch, bundled, signal, onChange: onCatalogChange, storage, versions,
   })
   let current
   let loginGeneration = 0

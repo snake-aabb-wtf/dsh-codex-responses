@@ -6,13 +6,15 @@ Use Codex models from your ChatGPT subscription in DeepSeek Harness Desktop `0.3
 
 ## Installation and sign-in on Windows
 
-1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.0.tgz`, which contains the plugin source and client bundle.
+1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.1.tgz`, which contains the plugin source and client bundle.
 2. Run `dsh plugin --profile desktop add --ignore-scripts "<absolute-path-to-tgz>"` with the Desktop CLI. The tarball loads directly without running dependency build scripts.
 3. Refresh **Plugins**, enable `dsh-codex-responses` under installed plugins, and check that its component is running.
 4. Open **Settings → ChatGPT** and select **Sign in with a device code** (使用设备码登录). Copy the code, select **Open the OpenAI verification page** (打开 OpenAI 验证页面), then enter the code and authorize sign-in in your browser.
 5. In the conversation's model picker, select a model and reasoning level from the **ChatGPT Subscription** group.
 
 After sign-in, the plugin refreshes the Codex model catalog about every five minutes. **Settings → ChatGPT** shows the model count and identifies the active catalog. It can use the live catalog, the latest catalog saved for the current account, or the built-in catalog.
+
+Codex varies the catalog by client version. Each refresh checks `client_version` in `models_cache.json` under `CODEX_HOME` (default `~/.codex`). The plugin also checks the stable `@openai/codex` release on npm every six hours without sending login credentials. Failed checks retry after about five minutes. The newest valid version from those sources and the last successful sync wins. Desktop saves only the version in the current profile's `dsh-codex-client.json`. With no version available on first load, the plugin uses its bundled catalog. The account signed in through DSH determines model access.
 
 ## Generate images with your Codex subscription
 
