@@ -10,7 +10,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  compatibility:
+    if: ${{ !github.event.deleted }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/compatibility.yml
+
   release:
+    needs: compatibility
     if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

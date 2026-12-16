@@ -2,11 +2,11 @@
 
 简体中文 · [English](README.en.md)
 
-在 DeepSeek Harness Desktop `0.3.0-rc.1` 中使用 ChatGPT 订阅的 Codex 模型。仍在使用 DSH `0.2.2-rc.3` 至 `0.2.2-rc.5` 的用户请保留插件 `0.5.11`。插件负责设备码登录、OAuth 刷新和模型目录，DSH 负责对话、审批和工具执行。
+在 DeepSeek Harness Desktop `0.3.0-rc.1` 和 `0.3.0-rc.2` 中使用 ChatGPT 订阅的 Codex 模型。仍在使用 DSH `0.2.2-rc.3` 至 `0.2.2-rc.5` 的用户请保留插件 `0.5.11`。插件负责设备码登录、OAuth 刷新和模型目录，DSH 负责对话、审批和工具执行。
 
 ## 安装与登录（Windows Desktop）
 
-1. 在本目录运行 `npm pack`，生成包含源码和客户端 bundle 的 `dsh-codex-responses-0.6.2.tgz`。
+1. 在本目录运行 `npm pack`，生成包含源码和客户端 bundle 的 `dsh-codex-responses-0.6.3.tgz`。
 2. 使用 Desktop 自带的 CLI 运行 `dsh plugin --profile desktop add --ignore-scripts "<tgz 的绝对路径>"`。本地包可直接加载，无需批准依赖的构建脚本。
 3. 在 **插件** 页点击 **刷新**，在 **已安装插件** 中启用 `dsh-codex-responses`，确认组件显示 **运行中**。
 4. 打开 **设置 → ChatGPT**，点 **使用设备码登录**。复制设备码，点 **打开 OpenAI 验证页面**，在浏览器中输入设备码并授权。
@@ -60,3 +60,9 @@ $env:DSH_TEST_RUNTIME = "$app/resources/app.asar/dsh"
 ```
 
 测试使用合成 OAuth grant 和 SSE 响应。
+
+## 内置自动电脑操作（rc.2）
+
+在 **插件 → 内置插件配置 → 自动电脑操作** 中开启，选择支持图片输入的模型，例如 GPT-6-Luna。首次操作应用时请核对 DSH 的审批对象。可以用空白画图窗口测试，让模型只截取该窗口，切换铅笔后再次截图核实，不绘制或保存。
+
+仅当 DSH 提供 `cua_run_code` 时，插件会在工具描述中补充异步获取窗口和查看截图的示例。DSH 仍负责应用审批、工具执行和截图存储。多次观察会增加模型输入用量。

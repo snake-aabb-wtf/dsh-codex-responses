@@ -1,0 +1,50 @@
+name: DSH compatibility
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install matching DSH services
+        shell: bash
+        run: |
+          version=0.3.0-rc.2
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            version=$(npm view @deepseek-ai/dsh-tools@next version)
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || exit 1
+          fi
+          echo "Testing DSH $version"
+          services=(agent agent-loop attachment-local authorization credentials llm llm-pi-ai
+            session-data-persisted session-projection session-query session-store system-prompt
+            tool-registry-native tools typert-protocol)
+          packages=()
+          for service in "${services[@]}"; do
+            packages+=("@deepseek-ai/dsh-$service@$version")
+          done
+          npm install --ignore-scripts --no-save --no-audit --no-fund @deepseek-ai/cordis@4.2.0 "${packages[@]}"
+          npm ls @earendil-works/pi-ai --all
+          node -e '
+            const pin = require("./package.json").dependencies["@earendil-works/pi-ai"]
+            const adapter = require("./node_modules/@deepseek-ai/dsh-llm-pi-ai/package.json")
+            const range = adapter.dependencies["@earendil-works/pi-ai"]
+            if (range !== "^" + pin && range !== pin) throw Error("Review Pi-AI dependency: " + range + " vs " + pin)
+          '
+      - run: npm run check
+      - run: npm test

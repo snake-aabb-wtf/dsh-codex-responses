@@ -97,7 +97,7 @@ test('native Agent Loop gates, executes, and sends back a DSH tool result', { ti
   }
 })
 
-test('Codex Responses continuation sends a generated image to the vision model in the tool output', { timeout: 10_000 }, async t => {
+async function visionLoop(t, model, calls, register) {
   const ctx = new Context()
   const fibers = []
   const home = await mkdtemp(join(tmpdir(), 'dsh-codex-vision-'))
@@ -112,8 +112,6 @@ test('Codex Responses continuation sends a generated image to the vision model i
     ToolsService, nativeRegistry, AgentLoop]) await mount(plugin)
   await mount(LocalAttachmentStore, { dshHome: home })
   const input = []
-  const imageCall = { ...toolCall, name: 'codex_generate_image', arguments: '{"prompt":"An orange square"}' }
-  const model = 'gpt-6.1-sol'
 
   await mount({
     inject: ['llm', 'agents', 'tools', 'attachments'],
@@ -127,15 +125,11 @@ test('Codex Responses continuation sends a generated image to the vision model i
         fetch: async (_url, init) => {
           input.push(JSON.parse(new Headers(init.headers).get('content-encoding') === 'zstd'
             ? zstdDecompressSync(init.body).toString() : init.body))
-          return sse(input.length === 1 ? imageCall : answer)
+          return sse(calls[input.length - 1] ?? answer)
         },
       })
       pluginCtx.llm.registerAdapter([PROVIDER], adapter)
-      await registerCodexImageTool(pluginCtx, {
-        credentialKey: 'fixture-key',
-        credentials: { catalogIdentity: async () => 'fixture', accessToken: async () => 'fixture-subscription' },
-        fetch: async () => Response.json({ data: [{ b64_json: png }] }),
-      })
+      await register(pluginCtx)
       handle = await pluginCtx.agents.create({
         sessionId: `test-${randomUUID()}`, agentOptions: { provider: PROVIDER, model },
       })
@@ -143,8 +137,39 @@ test('Codex Responses continuation sends a generated image to the vision model i
   })
 
   handle.agent.followup(createUserMessage({ source: { kind: 'user' },
-    content: [{ type: 'text', text: 'Generate and inspect the image.' }] }))
+    content: [{ type: 'text', text: 'Inspect the image.' }] }))
   await handle.agent.whenIdle()
+  return { input, ctx, handle }
+}
+
+test('Luna replays both DSH Computer Use screenshots under their original call IDs', { timeout: 60_000 }, async t => {
+  const calls = ['before', 'after'].map(label => ({ ...toolCall, id: 'fc_' + label, call_id: 'call_' + label,
+    name: 'cua_run_code', arguments: JSON.stringify({ code: label }) }))
+  const { input } = await visionLoop(t, 'gpt-6-luna', calls, async ctx => {
+    const attachment = await ctx.attachments.saveImage({ data: Buffer.from(png, 'base64'), mediaType: 'image/png' })
+    ctx.tools.register(defineTool({ name: 'cua_run_code', description: 'Synthetic window observation',
+      parameters: { code: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'image', attachment }, { type: 'text', text }] },
+      async execute({ code }) { return code },
+    }))
+  })
+  assert.equal(input.length, 3)
+  const results = input[2].input.filter(item => item.type === 'function_call_output')
+  assert.deepEqual(results.map(item => item.call_id), calls.map(call => call.call_id))
+  for (const { output, call_id } of results) {
+    assert.equal(output.filter(part => part.type === 'input_image' && part.image_url.startsWith('data:image/')).length, 1)
+    assert.ok(output.some(part => part.type === 'input_text' && part.text.includes(call_id.slice(5))))
+  }
+})
+
+test('Codex Responses continuation sends a generated image to the vision model in the tool output', { timeout: 60_000 }, async t => {
+  const imageCall = { ...toolCall, name: 'codex_generate_image', arguments: '{"prompt":"An orange square"}' }
+  const { input, ctx, handle } = await visionLoop(t, 'gpt-6.1-sol', [imageCall], pluginCtx =>
+    registerCodexImageTool(pluginCtx, {
+      credentialKey: 'fixture-key',
+      credentials: { catalogIdentity: async () => 'fixture', accessToken: async () => 'fixture-subscription' },
+      fetch: async () => Response.json({ data: [{ b64_json: png }] }),
+    }))
   assert.equal(input.length, 2)
   const result = input[1].input.find(item => item.type === 'function_call_output' && item.call_id === imageCall.call_id)
   assert.ok(Array.isArray(result?.output), 'Expected a multimodal function_call_output')

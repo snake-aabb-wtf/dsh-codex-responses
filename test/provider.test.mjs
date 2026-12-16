@@ -98,6 +98,31 @@ test('cancelling model resolution does not cancel or wait for a shared directory
   assert.deepEqual(await listing, [])
 })
 
+test('Luna receives the async window example only on DSH Computer Use declarations', async () => {
+  const requests = []
+  const adapter = createCodexAdapter({ credentials: { status: async () => 'signed-in', accessToken: async () => token },
+    fetch: async (_url, init) => {
+      requests.push(JSON.parse(new Headers(init.headers).get('content-encoding') === 'zstd'
+        ? zstdDecompressSync(init.body).toString() : init.body))
+      return frames([])
+    },
+  })
+  const tool = Object.freeze({ name: 'cua_run_code', description: 'Check capabilities and respect app consent.',
+    parameters: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] } })
+  const other = { ...tool, name: 'lookup' }
+  const input = { provider: PROVIDER, model: 'gpt-6-luna', system: 'Use DSH.',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Inspect Paint.' }] }] }
+  for (const tools of [[tool, other], [other]]) await collect(adapter.stream({ ...input, tools }))
+  const [enabled, disabled] = requests.map(body => body.input.find(item => item.type === 'additional_tools').tools)
+  assert.match(enabled[0].description, /await cua\.listApps\(\).*await cua\.getApp\(id\)/)
+  assert.match(enabled[0].description, /await win\.getAccessibilityTree\(\).*same win object/)
+  assert.match(enabled[0].description, /await app\.getWindow\(windowId\).*inspect\(await win\.getScreenshot\(\)\)/)
+  assert.ok(enabled[0].description.endsWith(tool.description))
+  assert.deepEqual(enabled[0].parameters, enabled[1].parameters)
+  assert.deepEqual(disabled, [enabled[1]])
+  assert.equal(disabled[0].description, other.description)
+})
+
 test('real Responses adapter projects text, usage, function calls and DSH tool history over SSE', async () => {
   const requests = []
   const call = { id: 'fc_fixture', call_id: 'call_fixture', type: 'function_call', name: 'lookup', arguments: '{"key":"test"}', status: 'completed' }

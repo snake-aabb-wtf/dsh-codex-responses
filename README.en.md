@@ -2,11 +2,11 @@
 
 [简体中文](README.md) · English
 
-Use Codex models from your ChatGPT subscription in DeepSeek Harness Desktop `0.3.0-rc.1`. For DSH `0.2.2-rc.3` through `0.2.2-rc.5`, keep plugin `0.5.11`. The plugin handles device-code sign-in, OAuth token refresh, and model discovery. DSH manages conversations, approvals, and tool execution.
+Use Codex models from your ChatGPT subscription in DeepSeek Harness Desktop `0.3.0-rc.1` and `0.3.0-rc.2`. For DSH `0.2.2-rc.3` through `0.2.2-rc.5`, keep plugin `0.5.11`. The plugin handles device-code sign-in, OAuth token refresh, and model discovery. DSH manages conversations, approvals, and tool execution.
 
 ## Installation and sign-in on Windows
 
-1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.2.tgz`, which contains the plugin source and client bundle.
+1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.3.tgz`, which contains the plugin source and client bundle.
 2. Run `dsh plugin --profile desktop add --ignore-scripts "<absolute-path-to-tgz>"` with the Desktop CLI. The tarball loads directly without running dependency build scripts.
 3. Refresh **Plugins**, enable `dsh-codex-responses` under installed plugins, and check that its component is running.
 4. Open **Settings → ChatGPT** and select **Sign in with a device code** (使用设备码登录). Copy the code, select **Open the OpenAI verification page** (打开 OpenAI 验证页面), then enter the code and authorize sign-in in your browser.
@@ -60,3 +60,9 @@ $env:DSH_TEST_RUNTIME = "$app/resources/app.asar/dsh"
 ```
 
 The tests use synthetic OAuth grants and SSE responses.
+
+## Built-in Computer Use (rc.2)
+
+Enable Computer Use in the built-in plugin settings and select a vision model such as GPT-6-Luna. Check the target app in the DSH approval dialog. For a smoke test, ask the model to inspect a blank Paint window, select Pencil and check another window screenshot without drawing or saving.
+
+When DSH exposes `cua_run_code`, the plugin adds an example of awaiting a window handle and inspecting its screenshot to the tool description. DSH controls app approval, execution and screenshot storage. Repeated observations increase model input usage.
