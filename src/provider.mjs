@@ -41,21 +41,6 @@ async function normalizeHttpFailure(response) {
   return new Response(message, { status: response.status, headers: response.headers })
 }
 
-// DSH exposes an async window handle. Calling getScreenshot on its Promise
-// looks like a missing capability, even when window capture is supported.
-const windowExample = [
-  'Use the exact app ID from await cua.listApps(), never guess an executable name.',
-  'After approval via await cua.getApp(id), use a windowId from await app.getWindows().',
-  'Example: const win = await app.getWindow(windowId); inspect(await win.getScreenshot());',
-  'Element IDs require await win.getAccessibilityTree() on the same win object. Refresh after UI changes.',
-].join(' ')
-
-function withWindowExample(tools) {
-  if (!tools?.some(tool => tool.name === 'cua_run_code')) return tools
-  return tools.map(tool => tool.name === 'cua_run_code' && !tool.description?.includes(windowExample)
-    ? { ...tool, description: windowExample + '\n' + (tool.description ?? '') } : tool)
-}
-
 function makeProfile(catalog, request, descriptors) {
   const models = descriptors.map(model => ({ ...model, provider: PROVIDER, baseUrl: baseURL }))
   const streamOptions = (model, options) => {
@@ -65,15 +50,11 @@ function makeProfile(catalog, request, descriptors) {
       ? [parts[0], Buffer.from(parts[1], 'base64url').toString('base64'), parts[2]].join('.') : original
     return {
       ...options, apiKey: localApiKey,
-      onPayload(body) {
-        if (body.tools) body.tools = withWindowExample(body.tools)
-        for (const item of body.input ?? []) {
-          if (item.type === 'additional_tools') item.tools = withWindowExample(item.tools)
-        }
+      ...(model.omitReasoningSummary || model.serialTools ? { onPayload(body) {
         if (model.omitReasoningSummary && body.reasoning) delete body.reasoning.summary
         if (model.serialTools) body.parallel_tool_calls = false
         return body
-      },
+      } } : {}),
       fetch: async (url, init) => {
         if (String(url) !== responsesURL || !original) throw new Error('Unexpected Codex upstream request.')
         init.signal?.throwIfAborted()

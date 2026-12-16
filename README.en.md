@@ -6,7 +6,7 @@ Use Codex models from your ChatGPT subscription in DeepSeek Harness Desktop `0.3
 
 ## Installation and sign-in on Windows
 
-1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.3.tgz`, which contains the plugin source and client bundle.
+1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.4.tgz`, which contains the plugin source and client bundle.
 2. Run `dsh plugin --profile desktop add --ignore-scripts "<absolute-path-to-tgz>"` with the Desktop CLI. The tarball loads directly without running dependency build scripts.
 3. Refresh **Plugins**, enable `dsh-codex-responses` under installed plugins, and check that its component is running.
 4. Open **Settings → ChatGPT** and select **Sign in with a device code** (使用设备码登录). Copy the code, select **Open the OpenAI verification page** (打开 OpenAI 验证页面), then enter the code and authorize sign-in in your browser.
@@ -65,4 +65,4 @@ The tests use synthetic OAuth grants and SSE responses.
 
 Enable Computer Use in the built-in plugin settings and select a vision model such as GPT-6-Luna. Check the target app in the DSH approval dialog. For a smoke test, ask the model to inspect a blank Paint window, select Pencil and check another window screenshot without drawing or saving.
 
-When DSH exposes `cua_run_code`, the plugin adds an example of awaiting a window handle and inspecting its screenshot to the tool description. DSH controls app approval, execution and screenshot storage. Repeated observations increase model input usage.
+The plugin forwards DSH tool descriptions unchanged without adding prompts. Its own image generation and editing tools still declare their purpose and parameters. DSH controls app approval, execution and screenshot storage. Repeated observations increase model input usage.

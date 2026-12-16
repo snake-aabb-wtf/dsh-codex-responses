@@ -55,6 +55,8 @@ test('a discovered model resolves and uses the same Responses transport on the s
     assert.equal(request.reasoning.effort, 'low')
     assert.equal(request.reasoning.summary, undefined)
     assert.equal(request.parallel_tool_calls, false)
+    assert.equal(request.instructions, undefined)
+    assert.deepEqual(request.input, [{ role: 'developer', content: 'Host instructions only.' }])
     return new Response('fixture error', { status: 403 })
   } })
   assert.deepEqual(adapter.publishedModelIds(), [])
@@ -71,7 +73,7 @@ test('a discovered model resolves and uses the same Responses transport on the s
   assert.ok(pricing.priceImages([{ attachment }])[0].visualTokens > 0)
   assert.equal(prepared.model.context.contextWindow, 500000)
   assert.equal(prepared.model.reasoning.defaultEffort, 'low')
-  const input = { provider: PROVIDER, model: 'server-model', reasoningEffort: 'low', messages: [] }
+  const input = { provider: PROVIDER, model: 'server-model', system: 'Host instructions only.', reasoningEffort: 'low', messages: [] }
   const result = await collect(prepared.stream(input))
   assert.equal(result.at(-1).reason.failure.code, 'AUTH')
   const stale = await adapter.prepareCall(PROVIDER, 'server-model')
@@ -98,7 +100,7 @@ test('cancelling model resolution does not cancel or wait for a shared directory
   assert.deepEqual(await listing, [])
 })
 
-test('Luna receives the async window example only on DSH Computer Use declarations', async () => {
+test('Codex passes DSH tool descriptions through verbatim with and without Computer Use', async () => {
   const requests = []
   const adapter = createCodexAdapter({ credentials: { status: async () => 'signed-in', accessToken: async () => token },
     fetch: async (_url, init) => {
@@ -113,14 +115,19 @@ test('Luna receives the async window example only on DSH Computer Use declaratio
   const input = { provider: PROVIDER, model: 'gpt-6-luna', system: 'Use DSH.',
     messages: [{ role: 'user', content: [{ type: 'text', text: 'Inspect Paint.' }] }] }
   for (const tools of [[tool, other], [other]]) await collect(adapter.stream({ ...input, tools }))
-  const [enabled, disabled] = requests.map(body => body.input.find(item => item.type === 'additional_tools').tools)
-  assert.match(enabled[0].description, /await cua\.listApps\(\).*await cua\.getApp\(id\)/)
-  assert.match(enabled[0].description, /await win\.getAccessibilityTree\(\).*same win object/)
-  assert.match(enabled[0].description, /await app\.getWindow\(windowId\).*inspect\(await win\.getScreenshot\(\)\)/)
-  assert.ok(enabled[0].description.endsWith(tool.description))
-  assert.deepEqual(enabled[0].parameters, enabled[1].parameters)
-  assert.deepEqual(disabled, [enabled[1]])
-  assert.equal(disabled[0].description, other.description)
+  await collect(adapter.stream({ ...input, system: undefined }))
+  assert.equal(requests.length, 3)
+  const user = { role: 'user', content: [{ type: 'input_text', text: 'Inspect Paint.' }] }
+  for (const [index, tools] of [[tool, other], [other], []].entries()) {
+    const body = requests[index]
+    assert.equal(body.instructions, undefined)
+    assert.equal(body.tools, undefined)
+    assert.deepEqual(body.input, tools.length ? [
+      { type: 'additional_tools', role: 'developer',
+        tools: tools.map(entry => ({ type: 'function', ...entry, strict: null })) },
+      { role: 'developer', content: input.system }, user,
+    ] : [user])
+  }
 })
 
 test('real Responses adapter projects text, usage, function calls and DSH tool history over SSE', async () => {
@@ -165,7 +172,9 @@ test('real Responses adapter projects text, usage, function calls and DSH tool h
     { role: 'assistant', source: { kind: 'model', provider: PROVIDER, model: input.model, replayState: first.at(-1).replayState }, content: [tool] },
     { role: 'tool', source: { kind: 'tool', callId: tool.id }, toolCallId: tool.id, content: [{ type: 'text', text: 'DSH tool result' }] },
   ] }))
-  assert.ok(requests[1].input.some(item => item.type === 'function_call_output' && item.call_id === call.call_id && JSON.stringify(item).includes('DSH tool result')), JSON.stringify(requests[1].input))
+  assert.equal(requests[1].instructions, undefined)
+  assert.deepEqual(requests[1].input.filter(item => ['developer', 'system', 'user'].includes(item.role)), requests[0].input)
+  assert.ok(requests[1].input.some(item => item.type === 'function_call_output' && item.call_id === call.call_id && item.output === 'DSH tool result'), JSON.stringify(requests[1].input))
   assert.ok(second.some(chunk => chunk.type === 'text-delta' && chunk.text === 'verified'))
   assert.equal(second.at(-1).reason.kind, 'stop')
   assert.equal(second.find(chunk => chunk.type === 'usage').usage.inputTokens, 8)
