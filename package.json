@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-responses",
-  "version": "0.6.6",
+  "version": "0.7.0",
   "license": "MIT",
   "description": "ChatGPT Codex device authorization and Responses for DeepSeek Harness",
   "type": "module",
@@ -11,7 +11,7 @@
     "./typert": "./src/typert.mjs"
   },
   "files": ["src", "cordis.patch.yml", "README.md"],
-  "engines": { "node": "^24.22.3 || >=26.13.1", "dsh": "^0.3.0-rc.1" },
+  "engines": { "node": ">=24.9.0", "dsh": "^0.2.2-rc.1 || ^0.3.0-rc.1" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-api-remote-access", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-conversation"] }
@@ -25,11 +25,11 @@
     "zod": "^4.1.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-authorization": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-credentials": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-llm": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-llm-pi-ai": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-tools": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-typert-protocol": "^0.3.0-rc.1"
+    "@deepseek-ai/dsh-authorization": "^0.2.2-rc.1 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-credentials": "^0.2.2-rc.1 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": "^0.2.2-rc.1 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm-pi-ai": "^0.2.2-rc.1 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.2.2-rc.1 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "^0.2.2-rc.1 || ^0.3.0-rc.1"
   }
 }

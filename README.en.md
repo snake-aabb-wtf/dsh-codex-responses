@@ -2,11 +2,11 @@
 
 [简体中文](README.md) · English
 
-Use Codex models from your ChatGPT subscription in DeepSeek Harness Desktop `0.3.0-rc.1` and `0.3.0-rc.2`. For DSH `0.2.2-rc.3` through `0.2.2-rc.5`, keep plugin `0.5.11`. The plugin handles device-code sign-in, OAuth token refresh, and model discovery. DSH manages conversations, approvals, and tool execution.
+Use Codex models from your ChatGPT subscription in DeepSeek Harness Desktop. The same package supports DSH 0.2.x starting at `0.2.2-rc.1` and 0.3.x starting at `0.3.0-rc.1`. Upgrading from plugin `0.5.11` keeps your existing credentials and floating window preferences. The plugin handles device-code sign-in, OAuth token refresh, and model discovery. DSH manages conversations, approvals, and tool execution.
 
 ## Installation and sign-in on Windows
 
-1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.6.tgz`, which contains the plugin source and client bundle.
+1. Run `npm pack` from this directory to create `dsh-codex-responses-0.7.0.tgz`, which contains the plugin source and client bundle.
 2. Run `dsh plugin --profile desktop add --ignore-scripts "<absolute-path-to-tgz>"` with the Desktop CLI. The tarball loads directly without running dependency build scripts.
 3. Refresh **Plugins**, enable `dsh-codex-responses` under installed plugins, and check that its component is running.
 4. Open **Settings → ChatGPT** and select **Sign in with a device code** (使用设备码登录). Copy the code, select **Open the OpenAI verification page** (打开 OpenAI 验证页面), then enter the code and authorize sign-in in your browser.
@@ -17,6 +17,8 @@ After sign-in, the plugin refreshes the Codex model catalog about every five min
 Codex varies the catalog by client version. Each refresh checks `client_version` in `models_cache.json` under `CODEX_HOME` (default `~/.codex`). The plugin also checks the stable `@openai/codex` release on npm every six hours without sending login credentials. Failed checks retry after about five minutes. The newest valid version from those sources and the last successful sync wins. Desktop saves only the version in the current profile's `dsh-codex-client.json`. With no version available on first load, the plugin uses its bundled catalog. The account signed in through DSH determines model access.
 
 ## Generate images with your Codex subscription
+
+In DSH 0.3.0-rc.4, the built-in Chat preset allows only available web search and fetch tools. Start a **Standard** session for image generation. Local references require absolute paths when the session has no working directory.
 
 Ask for an orange kitten sticker on a transparent background or ask to change a previous kitten to blue. The unified `codex_generate_image` tool generates or edits one image per call. Earlier `codex_edit_image` results remain visible and reusable.
 
@@ -61,10 +63,14 @@ $env:DSH_TEST_RUNTIME = "$app/resources/app.asar/dsh"
 & "$app/DeepSeek Harness.exe" --expose-internals --require ./test/desktop-runtime.cjs --test --test-isolation=none test/*.test.mjs
 ```
 
+DSH 0.2.2 uses conditional tool registration and the host's default visual token estimate. DSH 0.3 uses a per-agent tool registry. Both respect host approvals. The floating window estimates cost from reported usage and model rates.
+
+Release checks test the packed plugin on 0.2.2-rc.1, 0.2.2-rc.5, 0.3.0-rc.1 and 0.3.0-rc.4. Scheduled checks also follow `@deepseek-ai/dsh-tools@next`.
+
 The tests use synthetic OAuth grants and SSE responses.
 
-## Built-in Computer Use (rc.2)
+## Built-in Computer Use (since DSH 0.3.0-rc.2)
 
-Enable Computer Use in the built-in plugin settings and select a vision model such as GPT-6-Luna. Check the target app in the DSH approval dialog. For a smoke test, ask the model to inspect a blank Paint window, select Pencil and check another window screenshot without drawing or saving.
+On Windows and macOS, rc.4 enables Computer Use by default and DSH supplies the built-in computer-use skill. Existing explicit settings still apply. Check the built-in plugin settings, start a Standard session and select a vision model such as GPT-6-Luna. Check the target app in the DSH approval dialog. For a smoke test, ask the model to inspect a blank Paint window, select Pencil and check another window screenshot without drawing or saving.
 
 The plugin forwards DSH tool descriptions unchanged without adding prompts. Its own image generation and editing tools still declare their purpose and parameters. DSH controls app approval, execution and screenshot storage. Repeated observations increase model input usage.

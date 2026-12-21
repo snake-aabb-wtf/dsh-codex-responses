@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import llmPackage from '@deepseek-ai/dsh-llm/package.json' with { type: 'json' }
 import { zstdDecompressSync } from 'node:zlib'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { createCodexAdapter, PROVIDER } from '../src/provider.mjs'
@@ -68,9 +69,15 @@ test('a discovered model resolves and uses the same Responses transport on the s
   assert.deepEqual(prepared.model.inputModalities, ['text', 'image'])
   const attachment = { width: 512, height: 512, bytes: 1000, attachmentId: 'fixture', mediaType: 'image/png' }
   const target = adapter.imageRequestTarget(PROVIDER, 'server-model', attachment)
-  assert.equal(target.maxImageBytes, 786432)
   const pricing = adapter.imageRequestPricing(PROVIDER, 'server-model')
-  assert.ok(pricing.priceImages([{ attachment }])[0].visualTokens > 0)
+  if (llmPackage.version.startsWith('0.2.')) {
+    assert.equal(target.maxBytes, 1024 ** 2)
+    // DSH 0.2.2 uses the host meter when PiAiAdapter declares no visual pricing.
+    assert.equal(pricing, undefined)
+  } else {
+    assert.equal(target.maxImageBytes, 786432)
+    assert.ok(pricing.priceImages([{ attachment }])[0].visualTokens > 0)
+  }
   assert.equal(prepared.model.context.contextWindow, 500000)
   assert.equal(prepared.model.reasoning.defaultEffort, 'low')
   const input = { provider: PROVIDER, model: 'server-model', system: 'Host instructions only.', reasoningEffort: 'low', messages: [] }
@@ -196,6 +203,7 @@ test('sanitized failures preserve DSH image offload and retry hints without leak
     { code: 'HTTP_429', status: 429, providerRetryAfterMs: 3000 },
   ]) {
     const adapter = createCodexAdapter({ credentials: { async accessToken() {
+      if (!LlmError.fromFailure) throw new LlmError('private error', details.code, { ...details, requestId: 'private id' })
       throw LlmError.fromFailure({ ...details, message: 'private error', requestId: 'private id' })
     } } })
     await assert.rejects(collect(adapter.stream({ provider: PROVIDER, model: 'gpt-6.1-sol', messages: [] })), error => {

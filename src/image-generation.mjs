@@ -1,7 +1,8 @@
+import { isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import * as pipeline from '@deepseek-ai/dsh-tools/pipeline'
 import { CodexAuthError } from './auth.mjs'
 import { GENERATE_IMAGE, maxReferences, missingImageReference,
   selectCodexImageReferences } from './image-references.mjs'
@@ -246,6 +247,9 @@ export async function loadLocalImages(ctx, exec, paths, signal) {
     signal.throwIfAborted()
     if (typeof path !== 'string' || !path || /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/u.test(path)
         || !/\.(png|jpe?g|webp)$/iu.test(path) || /^[\\/]{2}/u.test(path)) throw missingImageReference()
+    if (!cwd && (!isAbsolute(path) || (process.platform === 'win32' && !/^[a-z]:[\\/]/iu.test(path)))) {
+      throw failure('CODEX_IMAGE_REFERENCE', 'No session working directory. An absolute image path is required.')
+    }
     const target = await fs.resolve(path, { cwd, signal })
     const canonical = fs.processPath(target)
     if (/^[\\/]{2}|[\x00-\x1f\u202a-\u202e\u2066-\u2069]/u.test(canonical)) throw missingImageReference()
@@ -268,8 +272,9 @@ export async function registerCodexImageTool(ctx, { signal: lifetime, loginSigna
   const generate = createCodexImageGenerator(options)
   const committed = new WeakMap()
   const turns = new WeakMap()
-  const registry = new AgentToolRegistry()
-  // ToolStep captures declarations synchronously before agent/pre-step.
+  // DSH 0.3 captures declarations synchronously before agent/pre-step.
+  // DSH 0.2.2 checks the registration's when predicate instead.
+  const registry = typeof pipeline.AgentToolRegistry === 'function' ? new pipeline.AgentToolRegistry() : undefined
   // Cache only availability and identity. The generator rechecks before sending.
   let account
   let revision = 0
@@ -289,7 +294,7 @@ export async function registerCodexImageTool(ctx, { signal: lifetime, loginSigna
       const agent = ctx.agents.get(session.id)
       if (!agent || agent.session !== session || !account || lifetime?.aborted) return
       turns.set(session, { agent, account, login: loginSignal?.(), startSeq: event.seq, submitted: 0, id: randomUUID() })
-      registry.set(agent, [GENERATE_IMAGE])
+      registry?.set(agent, [GENERATE_IMAGE])
       return
     }
     const turn = turns.get(session)
@@ -298,7 +303,7 @@ export async function registerCodexImageTool(ctx, { signal: lifetime, loginSigna
     // Keep sibling calls in the same batch bound to the original definition.
     if (event.type === 'turn/end' || (event.type === 'step/end' &&
       (turn.submitted >= turn.limit || turn.account !== account || turn.login?.aborted))) {
-      registry.set(turn.agent, [])
+      registry?.set(turn.agent, [])
       turns.delete(session)
     }
   })
@@ -371,7 +376,16 @@ export async function registerCodexImageTool(ctx, { signal: lifetime, loginSigna
       if (result.error?.info?.code === 'ABORTED' && path) return savedResult(path)
     },
   })
-  ctx.effect(() => registry.register(tool), GENERATE_IMAGE)
-  ctx.tools.include(registry)
+  if (registry) {
+    ctx.effect(() => registry.register(tool), GENERATE_IMAGE)
+    ctx.tools.include(registry)
+  } else {
+    ctx.tools.register(tool, {
+      when({ agent }) {
+        const turn = turns.get(agent?.session)
+        return !!turn && turn.agent === agent && turn.account === account && !turn.login?.aborted && !lifetime?.aborted
+      },
+    })
+  }
   await refreshIdentity()
 }

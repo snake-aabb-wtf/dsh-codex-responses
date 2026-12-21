@@ -225,6 +225,22 @@ test('transparent GIF sends flat options and rejects invalid parameters before s
   assert.equal(calls, 1)
 })
 
+test('sessions without a workspace require absolute image paths before resolution or approval', async () => {
+  const exec = { agent: { session: { header: {} } } }
+  const signal = new AbortController().signal
+  const resolved = []
+  const services = {
+    fs: { resolve(path) { resolved.push(path); return path }, processPath: path => path },
+    approval: { request: () => 'rejected' },
+  }
+  const load = path => loadLocalImages({ get: k => services[k] }, exec, [path], signal)
+  await assert.rejects(load('icon.png'), { code: 'CODEX_IMAGE_REFERENCE' })
+  if (process.platform === 'win32') await assert.rejects(load('/icon.png'), { code: 'CODEX_IMAGE_REFERENCE' })
+  const path = process.platform === 'win32' ? 'C:/images/icon.png' : '/tmp/icon.png'
+  await assert.rejects(load(path), { code: 'CODEX_IMAGE_DENIED' })
+  assert.deepEqual(resolved, [path])
+})
+
 test('local files require explicit DSH approval before any bounded read', async () => {
   const exec = { agent: { session: { header: { cwd: '/project' } } }, callId: 'id' }
   const signal = new AbortController().signal

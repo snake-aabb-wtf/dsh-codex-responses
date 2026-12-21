@@ -68,7 +68,9 @@ function makeProfile(catalog, request, descriptors) {
     provider: PROVIDER, displayName: DISPLAY_NAME, transport: 'sse',
     streamIdleTimeoutMs: 300_000,
     maxRequestImageBytes: 20 * 1024 * 1024, maxRequestImages: 50, imageOffloadCountQuantum: 10,
-    requestImagePixelBudget: 2048 ** 2, requestImageBudgetCount: 20, maxImageBytes: 1024 ** 2,
+    requestImagePixelBudget: 2048 ** 2, requestImageBudgetCount: 20,
+    // DSH 0.2.2 reads requestImageMaxBytes, 0.3 reads maxImageBytes.
+    requestImageMaxBytes: 1024 ** 2, maxImageBytes: 1024 ** 2,
     modelErrors: new Map(), configuredMaxTokens: new Map(),
     piProvider: {
       id: PROVIDER, name: DISPLAY_NAME, baseUrl: baseURL,
@@ -104,6 +106,13 @@ function safeDetails({ code, status, providerRetryAfterMs, offloadImages }) {
   }
 }
 
+function sanitizedError(failure) {
+  if (typeof LlmError.fromFailure === 'function') return LlmError.fromFailure(failure)
+  // DSH 0.2.2-rc.1 accepts provider codes and retry hints in the constructor.
+  const { message, code, ...options } = failure
+  return new LlmError(message, code, options)
+}
+
 async function* sanitize(stream, signal) {
   const iterator = stream[Symbol.asyncIterator]()
   const abort = Promise.withResolvers()
@@ -126,8 +135,8 @@ async function* sanitize(stream, signal) {
       yield { ...chunk, reason: { ...chunk.reason, failure: safeDetails(chunk.reason.failure) } }
     }
   } catch (error) {
-    if (error instanceof CodexAuthError) throw LlmError.fromFailure({ code: error.code, message: error.message })
-    if (error instanceof LlmError) throw LlmError.fromFailure(safeDetails(error.failure))
+    if (error instanceof CodexAuthError) throw sanitizedError({ code: error.code, message: error.message })
+    if (error instanceof LlmError) throw sanitizedError(safeDetails(error.failure))
     throw new LlmError(safeFailure('PI_AI_ERROR'), 'PI_AI_ERROR')
   } finally {
     signal?.removeEventListener('abort', onAbort)

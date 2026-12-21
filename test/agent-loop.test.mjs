@@ -10,15 +10,27 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { createUserMessage, LlmAdapter, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
-import SessionStore from '@deepseek-ai/dsh-session-store'
-import SessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import toolsPackage from '@deepseek-ai/dsh-tools/package.json' with { type: 'json' }
 import { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as nativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolsService, { defineTool } from '@deepseek-ai/dsh-tools'
 import { createCodexAdapter, PROVIDER } from '../src/provider.mjs'
 import { registerCodexImageTool } from '../src/image-generation.mjs'
+
+const legacy = toolsPackage.version.startsWith('0.2.')
+const sessions = legacy ? [(await import('@deepseek-ai/dsh-session')).default] : [
+  (await import('@deepseek-ai/dsh-session-store')).default,
+  (await import('@deepseek-ai/dsh-session-data-persisted')).default,
+]
+const nativeRegistry = legacy ? await import('@deepseek-ai/dsh-tool-executor-native')
+  : await import('@deepseek-ai/dsh-tool-registry-native')
+
+test('the plugin entry loads against the installed DSH services', async () => {
+  const plugin = await import('../src/index.mjs')
+  assert.equal(plugin.name, 'dsh-codex')
+  assert.deepEqual(plugin.inject, ['llm', 'credentials', 'authorization'])
+})
 
 const claim = Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'fixture' } })).toString('base64url')
 const toolCall = { id: 'fc_test', call_id: 'call_test', type: 'function_call', name: 'lookup', arguments: '{"value":"synthetic"}', status: 'completed' }
@@ -50,7 +62,7 @@ test('native Agent Loop gates, executes, and sends back a DSH tool result', { ti
   const releaseGate = Promise.withResolvers()
   const presented = Promise.withResolvers()
   try {
-    for (const plugin of [SessionStore, SessionDataService, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
+    for (const plugin of [...sessions, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
       ToolsService, nativeRegistry, AgentLoop]) await mount(plugin)
     const adapter = createCodexAdapter({ credentials: { status: async () => 'signed-in',
       accessToken: async () => `synthetic.${claim}.test` }, fetch: async (_url, init) => {
@@ -97,7 +109,7 @@ test('native Agent Loop gates, executes, and sends back a DSH tool result', { ti
   }
 })
 
-async function visionLoop(t, model, calls, register) {
+async function visionLoop(t, model, calls, register, nativeConfig) {
   const ctx = new Context()
   const fibers = []
   const home = await mkdtemp(join(tmpdir(), 'dsh-codex-vision-'))
@@ -108,8 +120,8 @@ async function visionLoop(t, model, calls, register) {
     await rm(home, { recursive: true, force: true })
   })
   const mount = async (plugin, config) => { const fiber = ctx.plugin(plugin, config); fibers.push(fiber); await fiber }
-  for (const plugin of [SessionStore, SessionDataService, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
-    ToolsService, nativeRegistry, AgentLoop]) await mount(plugin)
+  for (const plugin of [...sessions, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
+    ToolsService, nativeRegistry, AgentLoop]) await mount(plugin, plugin === nativeRegistry ? nativeConfig : undefined)
   await mount(LocalAttachmentStore, { dshHome: home })
   const input = []
 
@@ -142,6 +154,25 @@ async function visionLoop(t, model, calls, register) {
   return { input, ctx, handle }
 }
 
+function declaredTools(body) {
+  return [...(body.tools ?? []), ...body.input.flatMap(item => item.type === 'additional_tools' ? item.tools : [])]
+}
+
+if (!legacy && nativeRegistry.Config) {
+  test('Chat native allow list filters Codex image tools before Responses serialization', async t => {
+    const { input } = await visionLoop(t, 'gpt-6-luna', [], async ctx => {
+      await registerCodexImageTool(ctx, {
+        credentialKey: 'fixture-key', credentials: { catalogIdentity: async () => 'fixture' },
+      })
+      ctx.tools.register(defineTool({ name: 'web_search', description: 'Host search', parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
+        execute: () => 'ok' }))
+    }, { allow: ['web_search', 'web_fetch'] })
+    assert.deepEqual(declaredTools(input[0]).map(tool => tool.name), ['web_search'])
+    assert.equal(declaredTools(input[0])[0].description, 'Host search')
+  })
+}
+
 test('Luna replays both DSH Computer Use screenshots under their original call IDs', { timeout: 60_000 }, async t => {
   const calls = ['before', 'after'].map(label => ({ ...toolCall, id: 'fc_' + label, call_id: 'call_' + label,
     name: 'cua_run_code', arguments: JSON.stringify({ code: label }) }))
@@ -154,6 +185,7 @@ test('Luna replays both DSH Computer Use screenshots under their original call I
     }))
   })
   assert.equal(input.length, 3)
+  assert.equal(declaredTools(input[0]).find(tool => tool.name === 'cua_run_code').description, 'Synthetic window observation')
   const results = input[2].input.filter(item => item.type === 'function_call_output')
   assert.deepEqual(results.map(item => item.call_id), calls.map(call => call.call_id))
   for (const { output, call_id } of results) {
@@ -171,6 +203,7 @@ test('Codex Responses continuation returns only completion text and the readable
       fetch: async () => Response.json({ data: [{ b64_json: png }] }),
     }))
   assert.equal(input.length, 2)
+  assert.ok(declaredTools(input[0]).some(tool => tool.name === 'codex_generate_image'))
   const result = input[1].input.find(item => item.type === 'function_call_output' && item.call_id === imageCall.call_id)
   assert.equal(typeof result.output, 'string')
   assert.match(result.output, /^Image generated\. Saved to .+codex-image\.png$/)
@@ -192,7 +225,7 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
     await rm(home, { recursive: true, force: true })
   })
   const mount = async (plugin, config) => { const fiber = ctx.plugin(plugin, config); fibers.push(fiber); await fiber }
-  for (const plugin of [SessionStore, SessionDataService, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
+  for (const plugin of [...sessions, SessionProjectionRegistry, AgentRegistry, LlmRuntime, SystemPrompt,
     ToolsService, nativeRegistry, AgentLoop]) await mount(plugin)
   await mount(LocalAttachmentStore, { dshHome: home })
   await mount(SessionQueryEngine)
