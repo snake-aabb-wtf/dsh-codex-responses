@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
@@ -162,7 +162,7 @@ test('Luna replays both DSH Computer Use screenshots under their original call I
   }
 })
 
-test('Codex Responses continuation sends a generated image to the vision model in the tool output', { timeout: 60_000 }, async t => {
+test('Codex Responses continuation returns only completion text and the readable original path', { timeout: 60_000 }, async t => {
   const imageCall = { ...toolCall, name: 'codex_generate_image', arguments: '{"prompt":"An orange square"}' }
   const { input, ctx, handle } = await visionLoop(t, 'gpt-6.1-sol', [imageCall], pluginCtx =>
     registerCodexImageTool(pluginCtx, {
@@ -172,15 +172,13 @@ test('Codex Responses continuation sends a generated image to the vision model i
     }))
   assert.equal(input.length, 2)
   const result = input[1].input.find(item => item.type === 'function_call_output' && item.call_id === imageCall.call_id)
-  assert.ok(Array.isArray(result?.output), 'Expected a multimodal function_call_output')
-  const { meta } = handle.agent.session.snapshotEvents().find(event => event.type === 'tool/result').data
-  const saved = await ctx.attachments.readImage(meta.attachment)
-  const image = result.output.find(part => part.type === 'input_image')
-  assert.ok(image)
-  assert.deepEqual(Buffer.from(image.image_url.split(',')[1], 'base64'), Buffer.from(saved.data))
-  const path = ctx.attachments.imageHostPath(meta.attachment)
-  assert.ok(path)
-  assert.ok(result.output.some(part => part.type === 'input_text' && part.text.includes(JSON.stringify(path))))
+  assert.equal(typeof result.output, 'string')
+  assert.match(result.output, /^Image generated\. Saved to .+codex-image\.png$/)
+  const path = result.output.slice('Image generated. Saved to '.length)
+  assert.deepEqual(await readFile(path), Buffer.from(png, 'base64'))
+  const { message } = handle.agent.session.snapshotEvents().find(event => event.type === 'tool/result').data
+  assert.deepEqual(message.content, [{ type: 'text', text: result.output }])
+  assert.doesNotMatch(JSON.stringify(input[1].input), /input_image|data:image|attachmentId/)
 })
 
 test('non-Codex Agent Loop sees Codex image results and supports text-only continuations', { timeout: 10_000 }, async t => {
@@ -343,7 +341,7 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
   assert.equal(fetches, 1)
   const { message, meta } = results().at(-1).data
   assert.equal(message.isError, false, JSON.stringify(results().at(-1).data.error))
-  assert.deepEqual(message.content.filter(block => block.type === 'image'), [{ type: 'image', attachment: meta.attachment }])
+  assert.deepEqual(message.content.map(block => block.type), ['text'])
   assert.deepEqual(modelResult(message).content, message.content)
   assert.equal(meta.attachment.width, 1)
   const saved = await ctx.attachments.readImage(meta.attachment)
@@ -357,8 +355,7 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
   assert.equal(await ask(true, saved.ref), true)
   assert.equal(fetches, 2, JSON.stringify(results().at(-1).data.error))
   const edit = results().at(-1).data
-  assert.deepEqual(modelResult(edit.message).content.filter(block => block.type === 'image'),
-    [{ type: 'image', attachment: edit.meta.attachment }])
+  assert.deepEqual(modelResult(edit.message).content.map(block => block.type), ['text'])
   assert.ok(imageRequests[1].url.endsWith('/images/edits'))
   assert.equal(Object.hasOwn(imageRequests[1].body, 'n'), false)
   assert.equal(imageRequests[1].body.images.length, 2)
@@ -381,11 +378,7 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
   const cancelled = results().at(-1).data
   assert.equal(cancelled.error.code, 'ABORTED')
   assert.ok(cancelled.message.content.every(block => block.type === 'text'))
-  const marker = cancelled.message.content.find(({ text }) => text?.startsWith('Codex saved image result: '))
-  const partial = JSON.parse(marker.text.slice('Codex saved image result: '.length))
-  assert.equal(partial.requested, 1)
-  assert.equal(partial.attachments[0].attachmentId, saved.ref.attachmentId)
-  assert.equal(partial.attachments.length, 1)
+  assert.deepEqual(cancelled.message.content, message.content)
 
   cancelAfterSave = false
   loseResponse = true
@@ -399,7 +392,7 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
   assert.equal(await ask(true), true)
   const textRouteResult = results().at(-1).data
   assert.equal(textRouteResult.message.isError, false)
-  assert.ok(textRouteResult.message.content.some(block => block.type === 'image'))
+  assert.deepEqual(textRouteResult.message.content.map(block => block.type), ['text'])
   assert.ok(modelResult(textRouteResult.message).content.every(block => block.type === 'text'))
   assert.ok(modelResult(textRouteResult.message).content.some(block => /generated/i.test(block.text)))
 
@@ -421,6 +414,9 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
   assert.equal(await ask(true), true)
   const animation = results().at(-1).data
   assert.equal(animation.message.isError, false, JSON.stringify(animation.error))
-  assert.match(animation.meta.gifPath, /codex-animation\.gif$/)
+  assert.deepEqual(animation.message.content.map(block => block.type), ['text'])
+  const path = animation.message.content[0].text.slice('Image generated. Saved to '.length)
+  assert.match(path, /codex-animation\.gif$/)
+  assert.equal((await readFile(path)).toString('base64'), 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==')
   assert.notEqual(animation.meta.attachment.mediaType, 'image/gif')
 })

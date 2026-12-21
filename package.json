@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-responses",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "license": "MIT",
   "description": "ChatGPT Codex device authorization and Responses for DeepSeek Harness",
   "type": "module",
@@ -14,7 +14,7 @@
   "engines": { "node": "^24.22.3 || >=26.13.1", "dsh": "^0.3.0-rc.1" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
-    "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-api-remote-access", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-tool"] }
+    "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-api-remote-access", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-conversation"] }
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",

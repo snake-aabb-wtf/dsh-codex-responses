@@ -6,7 +6,7 @@ Use Codex models from your ChatGPT subscription in DeepSeek Harness Desktop `0.3
 
 ## Installation and sign-in on Windows
 
-1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.5.tgz`, which contains the plugin source and client bundle.
+1. Run `npm pack` from this directory to create `dsh-codex-responses-0.6.6.tgz`, which contains the plugin source and client bundle.
 2. Run `dsh plugin --profile desktop add --ignore-scripts "<absolute-path-to-tgz>"` with the Desktop CLI. The tarball loads directly without running dependency build scripts.
 3. Refresh **Plugins**, enable `dsh-codex-responses` under installed plugins, and check that its component is running.
 4. Open **Settings → ChatGPT** and select **Sign in with a device code** (使用设备码登录). Copy the code, select **Open the OpenAI verification page** (打开 OpenAI 验证页面), then enter the code and authorize sign-in in your browser.
@@ -21,10 +21,10 @@ Codex varies the catalog by client version. Each refresh checks `client_version`
 Ask for an orange kitten sticker on a transparent background or ask to change a previous kitten to blue. The unified `codex_generate_image` tool generates or edits one image per call. Earlier `codex_edit_image` results remain visible and reusable.
 
 - Use `references` to select 1–5 ordered inputs from the current upload, latest Codex result or `recent` (the last five uploads and Codex results in this session, newest first starting at 1). Alternatively use `referenced_image_paths` for PNG, JPEG or WebP files. DSH asks before reading and uploading each file to ChatGPT. The combined limit is 24 MiB.
-- `transparent_background` selects transparency and defaults to false. Experimental `gif` output accepts 2–16 frames at 20–2000 ms per frame, subject to upstream availability. Open the original GIF from its card. Chat and subsequent edits use a still preview.
+- `transparent_background` selects transparency and defaults to false. Experimental `gif` output accepts 2–16 frames at 20–2000 ms per frame, subject to upstream availability. The returned path points to the original GIF. Subsequent edits via session references use a still frame.
 - **Settings → ChatGPT → 每轮图片请求上限** allows 1–5 submissions per turn, default 1. Failed submissions count and are not retried automatically. Generation and editing use the signed-in ChatGPT subscription. Limit errors show the reset time when supplied.
 
-DSH passes each generated or edited image to the selected vision model in the same turn, including vision models from other providers. Text-only models receive a text result. For example, ask the agent to “Create an illustration for the sign-in page, review it, and use it on the page.” When DSH supplies a readable attachment path, the agent can copy the image into the project.
+After generation or editing, the tool returns a completion message and the original file path. The plugin shows no image card and sends no image to the conversation model automatically. The agent can read the file on demand under DSH permissions.
 
 ## Overlay and API price estimates
 

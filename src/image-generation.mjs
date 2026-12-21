@@ -3,7 +3,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { CodexAuthError } from './auth.mjs'
-import { GENERATE_IMAGE, maxReferences, missingImageReference, PARTIAL_IMAGE_RESULT,
+import { GENERATE_IMAGE, maxReferences, missingImageReference,
   selectCodexImageReferences } from './image-references.mjs'
 
 const imagesURL = 'https://chatgpt.com/backend-api/codex/images'
@@ -195,14 +195,19 @@ const attachment = {
   },
 }
 
-const savedImageText = 'One image was generated and saved in the conversation.'
+const fileNames = {
+  'image/png': 'codex-image.png', 'image/jpeg': 'codex-image.jpg',
+  'image/webp': 'codex-image.webp', 'image/gif': 'codex-animation.gif',
+}
+const savedResult = path => [{ type: 'text', text: 'Image generated. Saved to ' + path }]
 const imageOutput = {
-  schema: { ...attachment, properties: { ...attachment.properties, gifPath: { type: 'string' }, edited: { type: 'boolean' } } },
-  render: (_args, { gifPath, edited, ...ref }) => [
-    { type: 'text', text: gifPath ? 'GIF saved at ' + gifPath + '. Static preview attached.' : savedImageText },
-    { type: 'image', attachment: ref },
-  ],
-  presentationMeta: (_args, { gifPath, edited, ...ref }) => ({ attachment: ref, ...(gifPath && { gifPath }), ...(edited && { edited }) }),
+  schema: {
+    type: 'object', additionalProperties: false,
+    properties: { path: { type: 'string', required: true }, attachment: { ...attachment, required: true } },
+  },
+  render: (_args, { path }) => savedResult(path),
+  // Retain only a session reference for explicit edits. No image block goes to the model.
+  presentationMeta: (_args, { attachment }) => ({ attachment }),
 }
 
 async function loadReferences(ctx, sessionId, selections, cut, signal) {
@@ -346,30 +351,24 @@ export async function registerCodexImageTool(ctx, { signal: lifetime, loginSigna
         throw error
       }
       signal.throwIfAborted()
-      let ref
-      let gifPath
       try {
-        // DSH normalizes animated images to a still. Keep the original separately.
-        if (image.mediaType === 'image/gif') {
-          const file = await ctx.attachments.saveFile({ data: image.data, name: 'codex-animation.gif' })
-          const hostPath = ctx.attachments.fileHostPath(file)
-          gifPath = hostPath && (ctx.get('fs')?.processPathFromHostPath(hostPath) ?? hostPath)
-          if (!gifPath) throw invalidImage()
-        }
-        ref = await ctx.attachments.saveImage(image)
+        // Normalization can change format or flatten GIFs. Return the verbatim file's path.
+        const attachment = await ctx.attachments.saveImage(image)
+        const file = await ctx.attachments.saveFile({ data: image.data, name: fileNames[image.mediaType] })
+        const hostPath = ctx.attachments.fileHostPath(file)
+        const fs = ctx.get('fs')
+        const path = hostPath && (fs ? fs.processPathFromHostPath(hostPath) : hostPath)
+        if (!path) throw failure('CODEX_IMAGE_PATH', 'Image saved, but no readable path is available in this session.')
+        committed.set(exec.token, path)
+        return { path, attachment }
+      } catch (error) {
+        if (error?.code === 'CODEX_IMAGE_PATH') throw error
+        throw failure('CODEX_IMAGE_SAVE', 'The image was generated, but DSH could not save it.')
       }
-      catch { throw failure('CODEX_IMAGE_SAVE', 'The image was generated, but DSH could not save it.') }
-      committed.set(exec.token, ref)
-      return { ...ref, ...(gifPath && { gifPath }), ...(references.length && { edited: true }) }
     },
     finalizeContent(exec, result) {
-      const ref = committed.get(exec.token)
-      if (result.error?.info?.code !== 'ABORTED' || !ref) return undefined
-      // DSH clears normal metadata on cancellation. Keep the saved reference readable in history.
-      return [
-        { type: 'text', text: savedImageText },
-        { type: 'text', text: PARTIAL_IMAGE_RESULT + JSON.stringify({ requested: 1, attachments: [ref] }) },
-      ]
+      const path = committed.get(exec.token)
+      if (result.error?.info?.code === 'ABORTED' && path) return savedResult(path)
     },
   })
   ctx.effect(() => registry.register(tool), GENERATE_IMAGE)
