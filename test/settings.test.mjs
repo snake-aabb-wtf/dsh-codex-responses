@@ -149,3 +149,17 @@ test('only safe catalog diagnostics are included in the settings status', async 
   }) })
   assert.deepEqual(await settings.status(owner), { type: 'status', status: 'signed-in', catalog: { source: 'upstream', count: 5 } })
 })
+
+test('image submission limit persists independently of the overlay and rejects invalid values', async () => {
+  const { createFloatingPreferences } = await import('../src/floating-preferences.mjs')
+  let saved
+  const open = () => createFloatingPreferences({ readPreferences: () => saved, writePreferences: v => { saved = v } })
+  await open().update({ enabled: false, imageLimit: 3 })
+  assert.equal((await open().read()).imageLimit, 3)
+  await open().update({ enabled: true })
+  assert.equal((await open().read()).imageLimit, 3)
+  for (const imageLimit of [0, 6, true, 2.5]) {
+    await open().update({ imageLimit })
+    assert.equal((await open().read()).imageLimit, undefined)
+  }
+})

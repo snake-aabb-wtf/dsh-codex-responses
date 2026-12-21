@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({ id: 'dsh-codex-responses', factory: require => {
   const position = z.strictObject({ x: z.number().min(0).max(100_000), y: z.number().min(0).max(100_000),
     edge: z.enum(['left', 'right', 'top', 'bottom']).optional() }).nullable()
   const items = z.strictObject({ apiCost: z.boolean(), account: z.boolean(), quota: z.boolean() })
-  const preferences = z.strictObject({ enabled: z.boolean(), position, items })
+  const preferences = z.strictObject({ enabled: z.boolean(), position, items, imageLimit: z.number().int().min(1).max(5).optional() })
   const preferencePatch = preferences.partial().extend({ items: items.partial().optional() })
   const sessionIdSchema = z.string().min(1).max(160).nullable()
   const counter = z.number().int().nonnegative()
@@ -489,7 +489,11 @@ window.__ModuleLoader__.load({ id: 'dsh-codex-responses', factory: require => {
           label,
         )),
       ),
-      failed ? element('p', { className: 'codex-alert', role: 'alert' }, '无法更新悬浮窗设置。') : null,
+      element('label', { className: 'codex-toggle codex-floating-action' }, '每轮图片请求上限',
+        element('select', { value: prefs?.imageLimit ?? 1, disabled: !prefs || busy,
+          onChange: event => { void floating.save({ imageLimit: Number(event.target.value) }) } },
+          ...[1, 2, 3, 4, 5].map(n => element('option', { key: n, value: n }, n + ' 次')))),
+      failed ? element('p', { className: 'codex-alert', role: 'alert' }, '无法更新设置。') : null,
       failed && !prefs ? element('div', { className: 'codex-floating-action' }, button('重试', floating.load)) : null,
       prefs?.position ? element('div', { className: 'codex-floating-action' },
         button('重置悬浮窗位置', () => floating.save({ position: null }), { disabled: busy })) : null,
@@ -1135,9 +1139,12 @@ window.__ModuleLoader__.load({ id: 'dsh-codex-responses', factory: require => {
     CODEX_IMAGE_INVALID: 'Codex 返回的图片无法使用。',
     CODEX_IMAGE_SAVE: '图片已生成，但 DSH 无法保存。',
     CODEX_IMAGE_COUNT: '每次只支持输出一张图片。',
-    CODEX_IMAGE_TURN_LIMIT: '本轮已提交一次图片请求。需要另一张时，请发送新消息。',
+    CODEX_IMAGE_TURN_LIMIT: '已达到本轮图片请求上限。',
     CODEX_IMAGE_COUNT_UNSUPPORTED: 'Codex 拒绝了指定张数。',
-    CODEX_IMAGE_REFERENCE: '找不到所选参考图，请选择本轮上传的图片或最近一次 Codex 生图结果。',
+    CODEX_IMAGE_OPTIONS: '请核对背景或 GIF 帧数与时长。',
+    CODEX_IMAGE_GIF: '服务端未返回 GIF 动图。',
+    CODEX_IMAGE_DENIED: '未获准上传本地图片。',
+    CODEX_IMAGE_REFERENCE: '无法使用所选参考图，请核对图片位置、格式和大小。',
   }
   const imageStyles = `
     .dsh-codex-image {
@@ -1207,18 +1214,22 @@ window.__ModuleLoader__.load({ id: 'dsh-codex-responses', factory: require => {
     return parsed.success ? parsed.data : undefined
   }
 
-  function CodexImageToolView({ phase, block, loadImage, toolName }) {
+  function CodexImageToolView({ phase, block, loadImage, toolName, openFile }) {
     const settled = phase === 'result' ? block : undefined
     const result = useMemo(() => readImageResult(settled), [settled?.meta, settled?.isError, settled?.content, settled?.error?.code])
-    const editing = toolName === 'codex_edit_image'
+    const editing = toolName === 'codex_edit_image' || settled?.meta?.edited === true
     const title = editing ? 'Codex 图生图' : 'Codex 生图'
     const error = phase === 'result' && block.isError ? block.error?.code : undefined
     let body
     if (result) {
+      const gif = settled?.meta?.gifPath
       const gallery = result.requested > 1
       const done = result.attachments.length
       const reason = Object.hasOwn(imageErrors, result.stopReason) ? imageErrors[result.stopReason] : undefined
       body = element('div', null,
+        typeof gif === 'string' && gif.endsWith('codex-animation.gif')
+          ? element('div', null, element('button', { type: 'button', onClick: () => openFile(gif) }, '打开 GIF 原件'),
+            element('small', null, '下方为静态预览')) : null,
         gallery ? element('p', { role: 'status' }, `已保存 ${done} / ${result.requested} 张${reason ? ' · ' + reason : ''}`)
           : reason ? element('p', { role: 'status' }, reason) : null,
         element('div', { className: gallery ? 'dsh-codex-image-gallery' : undefined },
@@ -1228,7 +1239,8 @@ window.__ModuleLoader__.load({ id: 'dsh-codex-responses', factory: require => {
       )
     } else if (phase === 'result' && block.isError) {
       const message = Object.hasOwn(imageErrors, error) ? imageErrors[error] : '图片生成失败。'
-      body = element('p', { role: 'status' }, message)
+      const reset = error === 'CODEX_IMAGE_LIMIT' && /Reset: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)/.exec(block.error?.message ?? block.content?.find(part => part.type === 'text')?.text)
+      body = element('p', { role: 'status' }, reset ? message + ' 重置时间 ' + new Date(reset[1]).toLocaleString() : message)
     } else if (phase === 'result') {
       body = element('p', { role: 'status' }, '无法读取这张图片。')
     } else {

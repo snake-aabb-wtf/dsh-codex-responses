@@ -7,7 +7,7 @@ export const maxReferences = 5
 const maxHistoricalImages = 4
 
 export const missingImageReference = () => new HarnessError(
-  'Select an existing image from this turn’s uploads or the latest Codex image result.', 'CODEX_IMAGE_REFERENCE',
+  'Select an available image from this session or an approved file.', 'CODEX_IMAGE_REFERENCE',
 )
 
 function attachmentsFromResult(data) {
@@ -28,21 +28,27 @@ export function selectCodexImageReferences(events, references, { turnStart, gene
   if (!Array.isArray(references) || references.length < 1 || references.length > maxReferences) throw missingImageReference()
   const codexCalls = new Set()
   const key = ({ turn, step }, callId) => JSON.stringify([turn, step, callId])
+  const recent = []
   let uploads = []
   let generated = []
   for (const { type, data, seq } of events) {
-    if (type === 'user/message' && data.source?.kind === 'user' && (turnStart === undefined || seq >= turnStart)) {
-      uploads = data.content.filter(block => block.type === 'image').map(block => block.attachment)
+    if (type === 'user/message' && data.source?.kind === 'user') {
+      const images = data.content.filter(block => block.type === 'image').map(block => block.attachment)
+      if (turnStart === undefined || seq >= turnStart) uploads = images
+      recent.push(...images)
     } else if (type === 'tool/call' && (data.name === GENERATE_IMAGE || data.name === EDIT_IMAGE)) {
       codexCalls.add(key(data, data.callId))
     } else if (type === 'tool/result' && (generatedBefore === undefined || seq < generatedBefore)
       && codexCalls.has(key(data, data.message?.toolCallId))) {
       const available = attachmentsFromResult(data)
-      if (available.length > 0 && available.length <= maxHistoricalImages) generated = available
+      if (available.length > 0 && available.length <= maxHistoricalImages) {
+        generated = available
+        recent.push(...available)
+      }
     }
   }
   return references.map(({ source, index }) => {
-    const refs = source === 'current_upload' ? uploads : source === 'latest_generated' ? generated : []
+    const refs = source === 'recent' ? recent.slice(-maxReferences).reverse() : source === 'current_upload' ? uploads : source === 'latest_generated' ? generated : []
     const ref = refs[index - 1]
     if (!Number.isSafeInteger(index) || index < 1 || typeof ref?.attachmentId !== 'string') throw missingImageReference()
     return ref

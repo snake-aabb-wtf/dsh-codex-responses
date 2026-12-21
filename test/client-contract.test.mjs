@@ -126,6 +126,15 @@ test('Codex image tool has its own keyed pending, failed, and durable downloaded
       if (match) return match
     }
   }
+  let opened
+  const gifPath = '/images/codex-animation.gif'
+  const gif = View({ ...props, openFile: path => { opened = path },
+    block: { meta: { attachment, gifPath, edited: true }, isError: false } })
+  assert.match(JSON.stringify(gif), /Codex 图生图/)
+  find(gif, node => node.type === 'button').props.onClick()
+  assert.equal(opened, gifPath)
+  assert.match(JSON.stringify(View({ phase: 'result', block: { isError: true,
+    error: { code: 'CODEX_IMAGE_LIMIT' }, content: [{ type: 'text', text: 'Reset: 2030-01-01T00:00:00.000Z' }] } })), /重置时间/)
   const image = find(View(props), node => typeof node.type === 'function')
   assert.match(JSON.stringify(image.type(image.props)), /正在读取图片/)
   effect()

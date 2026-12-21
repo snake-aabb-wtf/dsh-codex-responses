@@ -4,6 +4,8 @@ function normalize(value) {
   const point = value?.position
   const edge = ['left', 'right', 'top', 'bottom'].includes(point?.edge) ? { edge: point.edge } : {}
   return Object.freeze({
+    ...(Number.isInteger(value?.imageLimit) && value.imageLimit >= 1 && value.imageLimit <= 5
+      ? { imageLimit: value.imageLimit } : {}),
     enabled: value?.enabled === true,
     position: coordinate(point?.x) && coordinate(point?.y) ? Object.freeze({ x: point.x, y: point.y, ...edge }) : null,
     // Older versions only stored the window switch and position.

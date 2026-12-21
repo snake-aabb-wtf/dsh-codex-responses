@@ -45,3 +45,13 @@ test('legacy image results are editable and past uploads do not stand in for thi
     assert.throws(() => selectCodexImageReferences(events, [reference]), { code: 'CODEX_IMAGE_REFERENCE' })
   }
 })
+
+test('recent references span turns in reverse order, including legacy edits and excluding siblings', () => {
+  const images = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(ref)
+  const events = [upload(...images.slice(0, 5)), call('codex_edit_image', 'old', 1),
+    result('old', 1, { attachment: images[5] }), upload(images[6])].map((e, seq) => ({ ...e, seq }))
+  const select = (...indices) => selectCodexImageReferences(events,
+    indices.map(index => ({ source: 'recent', index })), { turnStart: 3, generatedBefore: 4 })
+  assert.deepEqual(select(2, 1, 5), [images[5], images[6], images[2]])
+  assert.throws(() => select(6), { code: 'CODEX_IMAGE_REFERENCE' })
+})

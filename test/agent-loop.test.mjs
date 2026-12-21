@@ -199,6 +199,7 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
   await mount(LocalAttachmentStore, { dshHome: home })
   await mount(SessionQueryEngine)
 
+  let imageLimit = 1
   const tool = 'codex_generate_image'
   const provider = 'fixture-provider'
   let account
@@ -246,6 +247,7 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
       pluginCtx.llm.registerAdapter([provider], new TestAdapter())
       await registerCodexImageTool(pluginCtx, {
         credentialKey: 'fixture-key',
+        preferences: { read: async () => ({ imageLimit }) },
         credentials: {
           catalogIdentity: async () => account,
           accessToken: async () => 'fixture-subscription',
@@ -255,6 +257,9 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
           fetches++
           const body = JSON.parse(await new Response(init.body).text())
           imageRequests.push({ url, body })
+          if (body.output_format === 'gif') return Response.json({ data: [{
+            b64_json: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
+          }] })
           if (loseResponse) throw new Error('Fixture connection closed')
           return Response.json({ data: [{ b64_json: png }] })
         },
@@ -326,7 +331,8 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
   assert.equal(await ask(true), true)
   assert.equal(fetches, 0)
   assert.equal(results().at(-1).data.error.code, 'CODEX_IMAGE_COUNT')
-  for (const name of [tool, 'codex_edit_image']) {
+  assert.ok(!requests[requestOffset].tools.some(schema => schema.name === 'codex_edit_image'))
+  for (const name of [tool]) {
     const schema = requests[requestOffset].tools.find(tool => tool.name === name)
     assert.ok(schema)
     assert.equal(Object.hasOwn(schema.parameters.properties, 'count'), false)
@@ -344,12 +350,12 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
   assert.ok(saved.data.byteLength > 0)
   assert.equal(saved.ref.attachmentId, meta.attachment.attachmentId)
 
-  callName = 'codex_edit_image'
+  callName = tool
   callArguments = { prompt: 'Use a blue background', references: [
     { source: 'current_upload', index: 1 }, { source: 'latest_generated', index: 1 },
   ], count: 1 }
   assert.equal(await ask(true, saved.ref), true)
-  assert.equal(fetches, 2)
+  assert.equal(fetches, 2, JSON.stringify(results().at(-1).data.error))
   const edit = results().at(-1).data
   assert.deepEqual(modelResult(edit.message).content.filter(block => block.type === 'image'),
     [{ type: 'image', attachment: edit.meta.attachment }])
@@ -360,7 +366,7 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
 
   callName = tool
   callArguments = { prompt: 'An orange square' }
-  sibling = { name: 'codex_edit_image', args: { prompt: 'Make the background blue',
+  sibling = { name: tool, args: { prompt: 'Make the background blue',
     references: [{ source: 'latest_generated', index: 1 }] } }
   assert.equal(await ask(true), true)
   assert.equal(fetches, 3)
@@ -401,4 +407,20 @@ test('non-Codex Agent Loop sees Codex image results and supports text-only conti
   ctx.emit('credentials/record-updated', 'fixture-key')
   assert.equal(await ask(false), false)
   assert.equal(fetches, 6)
+  imageLimit = 2
+  account = 'fixture-account'
+  ctx.emit('credentials/record-updated', 'fixture-key')
+  await Promise.resolve()
+  sibling = { name: tool, args: { prompt: 'Second', transparent_background: true } }
+  assert.equal(await ask(true), true)
+  assert.equal(fetches, 8)
+  assert.equal(imageRequests.at(-1).body.background, 'transparent')
+  assert.ok(!requests.at(-1).tools?.some(schema => schema.name === tool))
+  sibling = undefined
+  callArguments = { prompt: 'Loop', gif: { frame_count: 2 } }
+  assert.equal(await ask(true), true)
+  const animation = results().at(-1).data
+  assert.equal(animation.message.isError, false, JSON.stringify(animation.error))
+  assert.match(animation.meta.gifPath, /codex-animation\.gif$/)
+  assert.notEqual(animation.meta.attachment.mediaType, 'image/gif')
 })
